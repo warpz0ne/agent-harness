@@ -67,6 +67,20 @@ def release(repo, tag, files, remove=(), manifest=True):
     return git(repo, "rev-parse", "HEAD").stdout.strip()
 
 
+KIT_TOOLS = ("update.sh", "update.py", "upstream.py", "drift_check.py", "manifest.py")
+
+
+def install_kit_tools(consumer):
+    """Copy only the kit's own tool files into the fake consumer. Never the whole folder: in a consuming repo TOOLS is
+    that repo's tools/upstream/, which may hold its own post-update hook or other overlay files that would run here."""
+    dst = consumer / "tools" / "upstream"
+    dst.mkdir(parents=True)
+    for name in KIT_TOOLS:
+        if (TOOLS / name).is_file():
+            shutil.copy2(TOOLS / name, dst / name)
+    assert (dst / "update.py").is_file() and (dst / "upstream.py").is_file()
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     upstream = tmp_path / "upstream"
@@ -86,7 +100,7 @@ def world(tmp_path, monkeypatch):
     consumer = tmp_path / "consumer"
     consumer.mkdir()
     git(consumer, "init", "-q")
-    shutil.copytree(TOOLS, consumer / "tools" / "upstream", ignore=shutil.ignore_patterns("__pycache__", "workflows", "tests"))
+    install_kit_tools(consumer)
     write(consumer, "data/FACTS.jsonl", '{"private": "overlay"}\n')
     git(consumer, "add", "-A")
     git(consumer, "commit", "-qm", "overlay")
@@ -412,8 +426,8 @@ def test_failed_update_restores_ignored_files(world):
     c = world["c"]
     write(c, ".gitignore", "framework/b.md\n")
     git(c, "add", "-A"); git(c, "commit", "-qm", "ignore b.md")
-    adopt_v1(world)                                             # b.md written, but git ignores it
-    assert (c / "framework/b.md").exists() and "framework/b.md" not in git(c, "ls-files").stdout
+    adopt_v1(world)                                             # b.md written and force-added although git ignores it
+    assert (c / "framework/b.md").exists() and "framework/b.md" in git(c, "ls-files").stdout
     hook = c / "tools/upstream/post-update"
     hook.write_text("#!/bin/sh\nexit 1\n"); hook.chmod(0o755)
     git(c, "add", "-A"); git(c, "commit", "-qm", "hook")
@@ -499,6 +513,69 @@ def test_copier_round_trip(tmp_path, monkeypatch):
     assert drift(c).returncode == 0
 
 
+def test_consumer_hook_and_overlay_files_are_not_copied(world):
+    # the fixture copies only the kit's tool files, so a consumer's own hook never runs inside these tests
+    names = sorted(p.name for p in (world["c"] / "tools" / "upstream").iterdir())
+    assert set(names) <= set(KIT_TOOLS) and "post-update" not in names
+
+
+def test_tools_folder_with_a_post_update_hook_stays_hermetic(world, tmp_path, monkeypatch):
+    # a consumer's tools/upstream/ with its own failing post-update hook and an extra file: adoption still passes
+    fake = tmp_path / "consumer-tools"
+    fake.mkdir()
+    for name in KIT_TOOLS:
+        if (TOOLS / name).is_file():
+            shutil.copy2(TOOLS / name, fake / name)
+    (fake / "post-update").write_text("#!/bin/sh\nexit 9\n"); (fake / "post-update").chmod(0o755)
+    (fake / "notes.local.md").write_text("mine\n")
+    monkeypatch.setattr(sys.modules[__name__], "TOOLS", fake)
+    c = tmp_path / "c2"
+    c.mkdir()
+    git(c, "init", "-q")
+    install_kit_tools(c)
+    git(c, "add", "-A"); git(c, "commit", "-qm", "tools")
+    assert not (c / "tools/upstream/post-update").exists() and not (c / "tools/upstream/notes.local.md").exists()
+    r = update(c, "v0.1.0", "--init", "personal-memory")
+    assert r.returncode == 0, r.stderr
+
+
+def test_pinned_files_are_committed_even_when_gitignored(world):
+    c = world["c"]
+    write(c, ".gitignore", "framework/\n.upstream*.json\n")         # ignores every upstream-owned file and the pin
+    git(c, "add", "-A"); git(c, "commit", "-qm", "ignore all of it")
+    adopt_v1(world)
+    tracked = set(git(c, "ls-files").stdout.split())
+    assert set(pin(c)["paths"]) | {".upstream.json", ".upstream-manifest.json"} <= tracked
+    assert git(c, "status", "--porcelain").stdout == ""
+    assert drift(c).returncode == 0
+    r = update(c, "v0.2.0")                                        # an upgrade stages the new file (c.md) too
+    assert r.returncode == 0, r.stderr
+    tracked = set(git(c, "ls-files").stdout.split())
+    assert "framework/c.md" in tracked and set(pin(c)["paths"]) <= tracked
+
+
+def test_update_fails_closed_when_a_pinned_file_cannot_be_staged(world):
+    c = world["c"]
+    hook = c / "tools/upstream/post-update"                       # the hook removes a pinned file after the writes
+    hook.write_text("#!/bin/sh\nrm framework/tools/a.py\n"); hook.chmod(0o755)
+    git(c, "add", "-A"); git(c, "commit", "-qm", "hook")
+    before = _state(c)
+    r = update(c, "v0.1.0", "--init", "personal-memory")
+    assert r.returncode == 1 and "pinned file missing" in r.stderr and _state(c) == before
+    assert not (c / ".upstream.json").exists()
+
+
+def test_stage_pinned_unit(tmp_path):
+    git(tmp_path, "init", "-q")
+    write(tmp_path, ".gitignore", "ign/\n")
+    write(tmp_path, "ign/a[1].txt", "x\n")                          # ignored, and a glob character in the name
+    write(tmp_path, "ign/a1.txt", "y\n")
+    upd.stage_pinned(str(tmp_path), ["ign/a[1].txt"])
+    assert git(tmp_path, "ls-files").stdout.split() == ["ign/a[1].txt"]   # literal path: a1.txt is not staged
+    with pytest.raises(up.UpstreamError):
+        upd.stage_pinned(str(tmp_path), ["ign/missing.txt"])
+
+
 def test_workflow_templates_are_secret_safe():
     if not (TOOLS / "workflows" / "upstream-upgrade.yml").is_file():
         pytest.skip("no workflows/ folder in this copy of tools/upstream")
@@ -508,3 +585,18 @@ def test_workflow_templates_are_secret_safe():
     assert "secrets." not in jobs, "the update job must run without secrets"
     assert "ARCH_REFRESH_APP_PRIVATE_KEY" in wf and "actions/create-github-app-token" in wf
     assert "needs-conflict-resolution" in wf and "--draft" in wf
+
+
+def test_workflow_jobs_read_contents_and_pin_actions_by_sha():
+    import re
+    if not (TOOLS / "workflows" / "upstream-upgrade.yml").is_file():
+        pytest.skip("no workflows/ folder in this copy of tools/upstream")
+    wf = (TOOLS / "workflows" / "upstream-upgrade.yml").read_text()
+    jobs = re.split(r"\n  ([a-z-]+):\n", "\n" + wf.split("\njobs:\n", 1)[1])
+    names, bodies = jobs[1::2], jobs[2::2]
+    assert names == ["check", "update", "open-pr"]
+    for name, body in zip(names, bodies):
+        assert re.search(r"\n    permissions:\n      contents: read\b", "\n" + body), f"{name}: needs contents: read"
+        assert "permissions: {}" not in body and "write" not in body.split("steps:")[0], name
+    uses = re.findall(r"uses:\s*(\S+)", wf)
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u) for u in uses), uses

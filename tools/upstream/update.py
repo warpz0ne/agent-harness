@@ -350,6 +350,7 @@ def main(argv=None):
                 if r.returncode:
                     raise up.UpstreamError(f"tools/upstream/post-update failed ({r.returncode})")
             up.git(repo, "add", "-A")
+            stage_pinned(repo, [*new["paths"], up.PIN_NAME, up.PIN_MANIFEST_COPY, *extra])
             has_id = up.git(repo, "config", "user.email", check=False).strip()
             title = f"upgrade to {a.tag}" if pin else f"adopt upstream {a.tag}"
             body = f"{title}\n\nUpstream: {slug}@{commit}\nManifest sha256: {new['manifest_sha256']}\n"
@@ -368,6 +369,26 @@ def main(argv=None):
         log(f"conflict: {c}")
     print(f"{branch}: {'upgraded' if pin else 'adopted'} to {a.tag} ({commit})")
     return 3 if conflicts else 0
+
+
+def stage_pinned(repo, rels):
+    """Stage every upstream-owned file even when the consumer's .gitignore matches it (git add -f, literal paths),
+    then verify each one is in the index with exactly the bytes on disk, so the commit can never pin a file that is
+    ignored, untracked or missing (a missing file fails the update)."""
+    rels = sorted(set(rels))
+    for i in range(0, len(rels), 200):                              # keep each command line short
+        missing = [r for r in rels[i:i + 200] if not os.path.isfile(os.path.join(repo, r))]
+        if missing:
+            raise up.UpstreamError("pinned file missing after the update: " + ", ".join(missing[:5]))
+        up.run(["git", "-C", repo, "--literal-pathspecs", "add", "-f", "--", *rels[i:i + 200]])
+    tracked = set(up.git(repo, "ls-files", "-z").split("\0"))
+    untracked = [r for r in rels if r not in tracked]
+    if untracked:
+        raise up.UpstreamError("pinned file not tracked after staging: " + ", ".join(untracked[:5]))
+    for i in range(0, len(rels), 200):
+        if up.run(["git", "-C", repo, "--literal-pathspecs", "diff", "--quiet", "--", *rels[i:i + 200]],
+                  check=False).returncode:
+            raise up.UpstreamError("a pinned file differs from what was staged")
 
 
 def _is_sha(s):

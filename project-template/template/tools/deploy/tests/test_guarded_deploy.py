@@ -1026,6 +1026,54 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 94)
         self.assertEqual(tools.steps(), ["npm"])
 
+    def test_94_migration_files_must_be_tracked_and_committed(self):
+        # node_modules/ is the one ignored path check 91 allows, so a migrations folder under it (directly or through a
+        # committed symlink) could be filled by the install with files that are not in the commit: refused
+        def fill(folder):
+            def npm(src):
+                FakeTools()(["npm", "ci"], str(src))
+                (src / folder).mkdir(parents=True, exist_ok=True)
+                (src / folder / "0001_evil.sql").write_text("DROP TABLE t;\n")
+                return 0
+            return npm
+        (self.wd / "db").symlink_to("node_modules/migs")
+        for value, folder in (('"migrations_dir": "node_modules/migs",', "node_modules/migs"),
+                              ('"migrations_dir": "db",', "node_modules/migs")):
+            with self.subTest(value):
+                self.migration_repo(self._with_migrations_dir(value))
+                tools = FakeTools(npm=fill(folder))
+                self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 94)
+                self.assertEqual(tools.steps(), ["npm"], "refused before wrangler runs")
+                self.assertIn("tracked and committed at HEAD", self.log_lines()[-1][6])
+
+    def test_94_migrations_folder_missing_or_the_root(self):
+        for value in ('"migrations_dir": "nowhere",', '"migrations_dir": ".",'):
+            with self.subTest(value):
+                self.migration_repo(self._with_migrations_dir(value))
+                tools = FakeTools()
+                self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 94)
+                self.assertEqual(tools.steps(), ["npm"])
+
+    def test_migrations_tracked_check_uses_git_on_the_real_paths(self):
+        # unit level: an ignored .sql in a committed folder, and a changed or untracked one, are refused; the committed folder passes
+        (self.wd / ".gitignore").write_text((self.wd / ".gitignore").read_text() + "migrations/*.local.sql\n")
+        self.migration_repo()
+        db = {"database_name": DB, "migrations_dir": "migrations"}
+        self.assertTrue(gd.migrations_inside(str(self.wd), db))
+        for name, change in (("ignored", lambda: (self.wd / "migrations/0002_x.local.sql").write_text("DROP TABLE t;\n")),
+                             ("untracked", lambda: (self.wd / "migrations/0002_new.sql").write_text("DROP TABLE t;\n")),
+                             ("glob name matching a tracked file",  # as a pathspec, 000[1]_init.sql matches 0001_init.sql
+                              lambda: (self.wd / "migrations/000[1]_init.sql").write_text("DROP TABLE t;\n")),
+                             ("ignored glob name", lambda: (self.wd / "migrations/000[1]_init.local.sql").write_text("x;\n")),
+                             ("changed", lambda: (self.wd / "migrations/0001_init.sql").write_text("DROP TABLE t;\n"))):
+            with self.subTest(name):
+                change()
+                self.assertFalse(gd.migrations_inside(str(self.wd), db))
+                for f in (self.wd / "migrations").iterdir():
+                    if f.name != "0001_init.sql": f.unlink()
+                (self.wd / "migrations/0001_init.sql").write_text(MIGRATION)
+                self.assertTrue(gd.migrations_inside(str(self.wd), db))
+
     # --- a stub wrangler that waits on stdin, and real signals ----------------------------------
 
     def test_migrate_clears_cloudflare_build_markers_for_wrangler(self):

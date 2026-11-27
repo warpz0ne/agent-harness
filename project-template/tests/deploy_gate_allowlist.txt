@@ -116,6 +116,7 @@ tools/deploy/README.md | **Nothing unexpected** (91): after the install, `git st
 tools/deploy/README.md | **Migrations folder inside the checkout** (94): wrangler reads `<migrations_dir>/*.sql` (default `./migrations`), relative to `wrangler.jsonc`.
 tools/deploy/README.md | `migrations_dir` must be a non-empty relative path with no `..` part; the folder and every entry directly in it must resolve (symlinks followed) inside the fresh checkout.
 tools/deploy/README.md | `migrations_pattern` is refused, since a glob is not checked.
+tools/deploy/README.md | The folder must exist and not be the checkout's root, and the folder and every `.sql` file in it (by their real paths) must be tracked and committed at `HEAD` (`git --literal-pathspecs ls-files --error-unmatch`, `git --literal-pathspecs diff --quiet HEAD`), so an ignored or untracked file (for example one the install put under `node_modules/`) is refused.
 tools/deploy/README.md | So the migration files are exactly the commit's. - M5.
 tools/deploy/README.md | **Someone to answer** (95): wrangler asks before applying only when stdin and stdout are terminals and `CI` (or Cloudflare's `CF_PAGES` / `WORKERS_CI`) is not set; otherwise it applies without asking (wrangler 4.156.0, `confirm` and `isNonInteractiveOrCI`; unverified against wrangler source).
 tools/deploy/README.md | So the guard refuses a migration unless stdin and stdout are terminals and the guard is the terminal's foreground job, and it runs wrangler with `CI=false` and without `CF_PAGES` / `WORKERS_CI`.
@@ -140,7 +141,7 @@ tools/deploy/README.md | **Limits.** `wrangler versions upload` refuses a Worker
 tools/deploy/README.md | The very first deploy of a Worker that does not exist yet was not checked; use this guard on Workers that already exist.
 tools/deploy/README.md | The guard is for Node Workers built by wrangler; other tools need the guard extended first. ## Exit codes | Code | Meaning | Traffic moved? | |---|---|---| | 0 | deploy: new version at 100%, triggers applied; uploaded bundle = scanned bundle.
 tools/deploy/README.md | Migration: `wrangler d1 migrations apply` exited 0 | deploy: yes; migration: no (schema may have changed) | | 64 | usage error | no | | 70 | workdir not clean, not a checkout, owned by another user (git's "dubious ownership": run the guard as the owner), has submodules, its git config defines a filter driver, or `origin` is not the plain GitHub URL | no | | 71 | HEAD is not `main`'s tip / the `--sha`, `--sha` not on `main`, or HEAD moved during the checks | no | | 72 | the latest `ci-ok` is not `success` | no | | 73 | `ci-ok` queued or running (`--wait` retries) | no | | 74 | no `ci-ok` result yet (`--wait` retries) | no | | 75 | cannot verify (GitHub error, no token, cannot open the log, any unexpected error before `ALLOW`) (`--wait` retries).
-tools/deploy/README.md | After `ALLOW` an unexpected error ends in a traceback (exit 1) with a `DEPLOY-EXIT` line, code 1 | no | | 76 | `--wait` ran out | no | | 77 | emergency rollback command not in the allowed form (only `--message`, `--name`, `--yes`/`-y`, each once; never `--config` or `--env`) | no | | 78 | cannot make a fresh, clean checkout of the commit | no | | 79 | `npm ci --ignore-scripts` failed, or installed no wrangler/vitest (a migration needs only wrangler) | no | | 80 | the dry-run build failed or wrote no `dist/index.js` | no | | 81 | the bundle scan failed or is missing from the commit | no | | 82 | the build changed a tracked file, left untracked / unexpected ignored files, or left `.wrangler/deploy/` | no | | 83 | the command is neither plain `[npx [--yes]] wrangler deploy` nor a `[npx [--yes]] wrangler d1 ...` command | no | | 84 | **uploaded but not promoted**: the uploaded bundle differs from the scanned digest or from the moved-aside copy (`dist-scanned/`), one of them could not be read, or no version id was reported | no (an idle version exists) | | 85 | `wrangler versions upload` failed or timed out | no (an idle version may exist) | | 86 | `wrangler versions deploy` failed: check `wrangler deployments list` | unknown | | 87 | the new version serves 100%, but `wrangler triggers deploy` failed: run the guard again | yes (old triggers) | | 88 | `CLOUDFLARE_ENV` is set: unset it | no | | 89 | a `d1` command other than exactly `[npx [--yes]] wrangler d1 migrations apply <database_name> --remote` | no | | 90 | migration: the database is not the one D1 `database_name` in the commit's `wrangler.jsonc`, or that config cannot be read | no | | 91 | migration: the install changed a tracked file or left untracked / other ignored files than `node_modules/`, or there is a `.wrangler/deploy/` | no | | 92 | migration: `wrangler d1 migrations apply` failed: check `wrangler d1 migrations list <database_name> --remote` (wrangler rolls back the failing migration; earlier ones stay applied) | no (schema may have changed) | | 93 | nothing uploaded: the scanned `dist/` could not be moved aside (or `dist-scanned/` already existed), the moved copy no longer matches the scanned digest, or the upload's `--outdir` (`dist/`) still exists; the log says which | no | | 94 | migration: `migrations_dir` is absolute, has a `..` part, is empty, resolves outside the fresh checkout (or an entry in it does), or `migrations_pattern` is set | no | | 95 | migration: stdin or stdout is not a terminal, or the guard is not the terminal's foreground job, so wrangler would apply without asking; add `--yes-noninteractive` to apply without a question | no | | 96 | git is older than 2.32 (it would read the user's git config), or `git --version` failed | no | | 130 | migration: the guard was interrupted (SIGTERM, SIGHUP, SIGINT to the guard); wrangler's group was stopped and waited for, and its exit code is in `DEPLOY-EXIT`.
+tools/deploy/README.md | After `ALLOW` an unexpected error ends in a traceback (exit 1) with a `DEPLOY-EXIT` line, code 1 | no | | 76 | `--wait` ran out | no | | 77 | emergency rollback command not in the allowed form (only `--message`, `--name`, `--yes`/`-y`, each once; never `--config` or `--env`) | no | | 78 | cannot make a fresh, clean checkout of the commit | no | | 79 | `npm ci --ignore-scripts` failed, or installed no wrangler/vitest (a migration needs only wrangler) | no | | 80 | the dry-run build failed or wrote no `dist/index.js` | no | | 81 | the bundle scan failed or is missing from the commit | no | | 82 | the build changed a tracked file, left untracked / unexpected ignored files, or left `.wrangler/deploy/` | no | | 83 | the command is neither plain `[npx [--yes]] wrangler deploy` nor a `[npx [--yes]] wrangler d1 ...` command | no | | 84 | **uploaded but not promoted**: the uploaded bundle differs from the scanned digest or from the moved-aside copy (`dist-scanned/`), one of them could not be read, or no version id was reported | no (an idle version exists) | | 85 | `wrangler versions upload` failed or timed out | no (an idle version may exist) | | 86 | `wrangler versions deploy` failed: check `wrangler deployments list` | unknown | | 87 | the new version serves 100%, but `wrangler triggers deploy` failed: run the guard again | yes (old triggers) | | 88 | `CLOUDFLARE_ENV` is set: unset it | no | | 89 | a `d1` command other than exactly `[npx [--yes]] wrangler d1 migrations apply <database_name> --remote` | no | | 90 | migration: the database is not the one D1 `database_name` in the commit's `wrangler.jsonc`, or that config cannot be read | no | | 91 | migration: the install changed a tracked file or left untracked / other ignored files than `node_modules/`, or there is a `.wrangler/deploy/` | no | | 92 | migration: `wrangler d1 migrations apply` failed: check `wrangler d1 migrations list <database_name> --remote` (wrangler rolls back the failing migration; earlier ones stay applied) | no (schema may have changed) | | 93 | nothing uploaded: the scanned `dist/` could not be moved aside (or `dist-scanned/` already existed), the moved copy no longer matches the scanned digest, or the upload's `--outdir` (`dist/`) still exists; the log says which | no | | 94 | migration: `migrations_dir` is absolute, has a `..` part, is empty, resolves outside the fresh checkout (or an entry in it does), or `migrations_pattern` is set; or the folder is missing, is the checkout's root, or it or a `.sql` file in it is not tracked and committed at `HEAD` | no | | 95 | migration: stdin or stdout is not a terminal, or the guard is not the terminal's foreground job, so wrangler would apply without asking; add `--yes-noninteractive` to apply without a question | no | | 96 | git is older than 2.32 (it would read the user's git config), or `git --version` failed | no | | 130 | migration: the guard was interrupted (SIGTERM, SIGHUP, SIGINT to the guard); wrangler's group was stopped and waited for, and its exit code is in `DEPLOY-EXIT`.
 tools/deploy/README.md | For a deploy, 130 appears only in the `DEPLOY-EXIT` line (the process ends with a traceback) | no (schema may have changed) | wrangler's own exit code is never returned as the guard's code; it is in the `DEPLOY-EXIT` detail (`wrangler versions upload exit N`, `wrangler d1 migrations apply exit N`, ...).
 tools/deploy/README.md | The rollback path still returns `wrangler rollback`'s own code.
 tools/deploy/README.md | Every decision is one TSV line in `$GUARD_LOG` (default `/workspace/deploy-guard.log`): `ALLOW` (with the scanned bundle's sha256), `REFUSE`, `EMERGENCY-ROLLBACK`, `BUNDLE-MISMATCH`, and one closing `DEPLOY-EXIT` per deploy or migration (guard code; version id, uploaded sha256 or wrangler's exit code).
@@ -253,6 +254,11 @@ tools/deploy/guarded_deploy.py | return db if isinstance(db.get("database_name")
 tools/deploy/guarded_deploy.py | def migrations_inside(src, db): # wrangler 4.156.0 reads <migrations_dir>/*.sql (default ./migrations), relative to the config's folder
 tools/deploy/guarded_deploy.py | raw = db.get("migrations_dir", "./migrations")
 tools/deploy/guarded_deploy.py | if "migrations_pattern" in db or not isinstance(raw, str) or not raw.strip() or os.path.isabs(raw) or ".." in re.split(r"[\\/]", raw): # a glob could reach anywhere; absolute and ../ paths leave the checkout
+tools/deploy/guarded_deploy.py | sql = [os.path.join(d, n) for n in os.listdir(d) if n.lower().endswith(".sql")]
+tools/deploy/guarded_deploy.py | if rel(d) == "." or any(not os.path.isfile(f) for f in sql): # never the checkout's root; every .sql is a regular file
+tools/deploy/guarded_deploy.py | # tracked and committed at HEAD: the folder, every .sql in it, and nothing in the folder differs from HEAD.
+tools/deploy/guarded_deploy.py | # Literal pathspecs, so a name with glob characters (000[1].sql) never matches a different, tracked file.
+tools/deploy/guarded_deploy.py | return all(git(src, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", rel(p)) is not None for p in [d, *sql]) and git(src, "--literal-pathspecs", "diff", "--quiet", "HEAD", "--", rel(d)) is not None
 tools/deploy/guarded_deploy.py | def prepare_migration(o, sha, run, src, runner): # checks M0-M4 (README.md): the migration files applied are exactly the commit's
 tools/deploy/guarded_deploy.py | except Exception as e: # an unreadable config is a refusal, never a pass
 tools/deploy/guarded_deploy.py | raise Refuse(90, f"the database must be the one D1 database_name in the commit's {CONFIG[1]} (found: {name})", sha, run)
@@ -261,7 +267,7 @@ tools/deploy/guarded_deploy.py | try: # checked last, on the folder exactly as w
 tools/deploy/guarded_deploy.py | ok = migrations_inside(src, d1_database(src))
 tools/deploy/guarded_deploy.py | except Exception: # unreadable: a refusal, never a pass
 tools/deploy/guarded_deploy.py | raise Refuse(94, "migrations_dir must be a relative folder inside the fresh checkout, with no ../, no symlink leading out "
-tools/deploy/guarded_deploy.py | "and no migrations_pattern", sha, run)
+tools/deploy/guarded_deploy.py | "and no migrations_pattern, and the folder and every .sql file in it must be tracked and committed at HEAD",
 tools/deploy/guarded_deploy.py | yes = head[2:].count("--yes-noninteractive") # the one option without a value; after the repo and the workdir
 tools/deploy/guarded_deploy.py | head = head[:2] + [h for h in head[2:] if h != "--yes-noninteractive"]
 tools/deploy/guarded_deploy.py | sha, wait, rb = (opts.get(k) for k in ("--sha", "--wait", "--emergency-rollback"))
@@ -577,6 +583,29 @@ tools/deploy/tests/test_guarded_deploy.py | # db -> node_modules/migs, which doe
 tools/deploy/tests/test_guarded_deploy.py | (self.wd / "db").symlink_to("node_modules/migs")
 tools/deploy/tests/test_guarded_deploy.py | self.migration_repo(self._with_migrations_dir('"migrations_dir": "db",'))
 tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 94)
+tools/deploy/tests/test_guarded_deploy.py | def test_94_migration_files_must_be_tracked_and_committed(self):
+tools/deploy/tests/test_guarded_deploy.py | # node_modules/ is the one ignored path check 91 allows, so a migrations folder under it (directly or through a
+tools/deploy/tests/test_guarded_deploy.py | (src / folder / "0001_evil.sql").write_text("DROP TABLE t;\n")
+tools/deploy/tests/test_guarded_deploy.py | for value, folder in (('"migrations_dir": "node_modules/migs",', "node_modules/migs"),
+tools/deploy/tests/test_guarded_deploy.py | ('"migrations_dir": "db",', "node_modules/migs")):
+tools/deploy/tests/test_guarded_deploy.py | self.migration_repo(self._with_migrations_dir(value))
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.steps(), ["npm"], "refused before wrangler runs")
+tools/deploy/tests/test_guarded_deploy.py | def test_94_migrations_folder_missing_or_the_root(self):
+tools/deploy/tests/test_guarded_deploy.py | for value in ('"migrations_dir": "nowhere",', '"migrations_dir": ".",'):
+tools/deploy/tests/test_guarded_deploy.py | def test_migrations_tracked_check_uses_git_on_the_real_paths(self):
+tools/deploy/tests/test_guarded_deploy.py | # unit level: an ignored .sql in a committed folder, and a changed or untracked one, are refused; the committed folder passes
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / ".gitignore").write_text((self.wd / ".gitignore").read_text() + "migrations/*.local.sql\n")
+tools/deploy/tests/test_guarded_deploy.py | db = {"database_name": DB, "migrations_dir": "migrations"}
+tools/deploy/tests/test_guarded_deploy.py | self.assertTrue(gd.migrations_inside(str(self.wd), db))
+tools/deploy/tests/test_guarded_deploy.py | for name, change in (("ignored", lambda: (self.wd / "migrations/0002_x.local.sql").write_text("DROP TABLE t;\n")),
+tools/deploy/tests/test_guarded_deploy.py | ("untracked", lambda: (self.wd / "migrations/0002_new.sql").write_text("DROP TABLE t;\n")),
+tools/deploy/tests/test_guarded_deploy.py | ("glob name matching a tracked file", # as a pathspec, 000[1]_init.sql matches 0001_init.sql
+tools/deploy/tests/test_guarded_deploy.py | lambda: (self.wd / "migrations/000[1]_init.sql").write_text("DROP TABLE t;\n")),
+tools/deploy/tests/test_guarded_deploy.py | ("ignored glob name", lambda: (self.wd / "migrations/000[1]_init.local.sql").write_text("x;\n")),
+tools/deploy/tests/test_guarded_deploy.py | ("changed", lambda: (self.wd / "migrations/0001_init.sql").write_text("DROP TABLE t;\n"))):
+tools/deploy/tests/test_guarded_deploy.py | self.assertFalse(gd.migrations_inside(str(self.wd), db))
+tools/deploy/tests/test_guarded_deploy.py | for f in (self.wd / "migrations").iterdir():
+tools/deploy/tests/test_guarded_deploy.py | if f.name != "0001_init.sql": f.unlink()
 tools/deploy/tests/test_guarded_deploy.py | # --- a stub wrangler that waits on stdin, and real signals ----------------------------------
 tools/deploy/tests/test_guarded_deploy.py | def test_migrate_clears_cloudflare_build_markers_for_wrangler(self):
 tools/deploy/tests/test_guarded_deploy.py | # wrangler skips its question when CF_PAGES or WORKERS_CI is set (ci-info vendors), so neither reaches it
@@ -662,8 +691,6 @@ tools/deploy/tests/test_guarded_deploy.py | "pattern": ('"migrations_dir": "migr
 tools/deploy/tests/test_guarded_deploy.py | "folder is a symlink out": ('"migrations_dir": "linked",', self.wd / "linked", outside),
 tools/deploy/tests/test_guarded_deploy.py | "file is a symlink out": ('"migrations_dir": "migrations",', self.wd / "migrations/0002_out.sql",
 tools/deploy/tests/test_guarded_deploy.py | outside / "0001_evil.sql")}
-tools/deploy/tests/test_guarded_deploy.py | self.migration_repo(self._with_migrations_dir(value))
-tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.steps(), ["npm"], "refused before wrangler runs")
 tools/deploy/tests/test_guarded_deploy.py | self.assertIn("migrations_dir", self.log_lines()[-1][6])
 tools/deploy/tests/test_guarded_deploy.py | def test_migrations_dir_inside_the_fresh_checkout_is_allowed(self):
 tools/deploy/tests/test_guarded_deploy.py | (self.wd / "db").mkdir()
@@ -745,10 +772,11 @@ tools/model-guard/model_guard.py | SKIP_FILES = _entries(os.environ.get("MODEL_G
 tools/model-guard/model_guard.py | SKIP_DIR_NAMES = _entries(os.environ.get("MODEL_GUARD_SKIP_DIRS", ""))
 tools/model-guard/model_guard.py | class ConfigError(Exception):
 tools/model-guard/model_guard.py | """The skip config is missing or malformed; the message never repeats its values."""
-tools/model-guard/model_guard.py | """(skip_dirs, skip_files) entries from a JSON config file."""
+tools/model-guard/model_guard.py | """(skip_dirs, skip_files) entries from a JSON config file, read through a no-follow descriptor: a symbolic link
 tools/model-guard/model_guard.py | if not isinstance(data, dict) or set(data) - {"skip_dirs", "skip_files"}:
 tools/model-guard/model_guard.py | raise ConfigError("must be an object with only skip_dirs and skip_files")
 tools/model-guard/model_guard.py | for key in ("skip_dirs", "skip_files"):
+tools/model-guard/model_guard.py | return Path(CONFIG_NAME) if os.path.lexists(CONFIG_NAME) else None # a link there is refused by load_config, not skipped
 tools/model-guard/model_guard.py | """(dir names, file names, resolved paths) to skip, from the environment plus the config file."""
 tools/model-guard/model_guard.py | dir_names, dir_paths = split(SKIP_DIR_NAMES, ".")
 tools/model-guard/model_guard.py | file_names, file_paths = split(SKIP_FILES, ".")
@@ -782,6 +810,8 @@ tools/model-guard/tests/test_model_guard.py | Path(d, ".model-guard.json").write
 tools/model-guard/tests/test_model_guard.py | cfg.write_text(json.dumps({"skip_dirs": [str(Path(d, "data"))], "skip_files": ["sub/store.json"]}))
 tools/model-guard/tests/test_model_guard.py | cfg.write_text(json.dumps({"skip_dirs": [str(Path(d, "data"))], "skip_files": ["store.json"]}))
 tools/model-guard/tests/test_model_guard.py | for body in ('{"skip_dirs": "SENTINEL-dir"}', '{"other": ["SENTINEL-x"]}', "SENTINEL not json", '[]'):
+tools/model-guard/tests/test_model_guard.py | Path(outside, "guard.json").write_text(json.dumps({"skip_dirs": [], "skip_files": ["SENTINEL-x.md", "x.md"]}))
+tools/model-guard/tests/test_model_guard.py | cfg.write_text('{"skip_dirs": ["a"]}')
 tools/model-guard/tests/test_model_guard.py | self.assertIn("skipped symbolic link", r.stderr)
 tools/model-guard/tests/test_model_guard.py | self.assertEqual(mg.SKIP_DIRS, {".git", "node_modules", ".venv", "venv", "__pycache__", "site-packages"})
 tools/model-guard/tests/test_model_guard.py | "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(len(m.SKIP_FILES),len(m.SKIP_DIR_NAMES))")
@@ -796,7 +826,6 @@ tools/upstream/tests/test_upstream.py | def release(repo, tag, files, remove=(),
 tools/upstream/tests/test_upstream.py | c1 = release(upstream, "v0.1.0", {
 tools/upstream/tests/test_upstream.py | c2 = release(upstream, "v0.2.0", {"personal-memory/framework/tools/a.py": "A = 2\n",
 tools/upstream/tests/test_upstream.py | git(upstream, "tag", "v0.3.0-rc1", "HEAD") # pre-release: never picked
-tools/upstream/tests/test_upstream.py | shutil.copytree(TOOLS, consumer / "tools" / "upstream", ignore=shutil.ignore_patterns("__pycache__", "workflows", "tests"))
 tools/upstream/tests/test_upstream.py | release(world["up"], "v0.4.0", {"harness/AGENTS.base.md": "rules v4\nload AGENTS.local.md\n"})
 tools/upstream/tests/test_upstream.py | assert "AGENTS.local.md" not in pin(c)["paths"] and pin(c)["exceptions"] == []
 tools/upstream/tests/test_upstream.py | def test_highest_stable_tag_ignores_prereleases(world):

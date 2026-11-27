@@ -3,7 +3,8 @@
 # Needs: tools/upstream/ (update.sh, update.py, upstream.py, drift_check.py) in the repo, a GitHub App installed on
 # it with contents, pull-requests, issues (label) and workflows write, and the secrets ARCH_REFRESH_APP_ID and
 # ARCH_REFRESH_APP_PRIVATE_KEY. The PR is opened with the App token, not GITHUB_TOKEN, because PRs opened with
-# GITHUB_TOKEN do not trigger the required checks.
+# GITHUB_TOKEN do not trigger the required checks. Every job's GITHUB_TOKEN is at least contents: read (checkout of a
+# private repo needs it) and never write; every action is pinned to a full commit SHA.
 #
 #   check    (no secrets) highest stable vX.Y.Z upstream; stop if it equals the pin or the open upgrade PR's tag
 #   update   (no secrets) tools/upstream/update.sh <tag> on branch upstream/<tag>; result handed on as a git bundle
@@ -70,7 +71,7 @@ jobs:
           echo "conflicts=$([ "$code" = 3 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           git bundle create "$RUNNER_TEMP/upgrade.bundle" "$base..upstream/$TAG"
           echo "$code" > "$RUNNER_TEMP/exit-code"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: upgrade-bundle
           path: |
@@ -81,14 +82,15 @@ jobs:
     needs: [check, update]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read            # checkout of a private repo; the push and PR use the App token, not GITHUB_TOKEN
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false, fetch-depth: 0, path: work }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: upgrade-bundle, path: bundle }
       - id: app
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         with:
           app-id: ${{ secrets.ARCH_REFRESH_APP_ID }}
           private-key: ${{ secrets.ARCH_REFRESH_APP_PRIVATE_KEY }}

@@ -25,7 +25,7 @@ Kinds (the upstream-owned files, at these paths in your repo):
 
 ```json
 {
-  "repo": "warpz0ne/personal-agent-harness", "tag": "v0.3.0", "commit": "<40-char sha>",
+  "repo": "warpz0ne/personal-agent-harness", "tag": "v0.3.1", "commit": "<40-char sha>",
   "manifest_sha256": "<sha256 of the release's UPSTREAM-MANIFEST.json>",
   "kind": "personal-memory", "mechanism": "vendor", "paths": ["framework/..."],
   "exceptions": [{"path": "framework/tools/x.py", "sha256": "<sha256 of your fixed file>",
@@ -50,6 +50,10 @@ update never writes, removes or restores through a symbolic link.
 Overlay files named `*.local.*` (for example `AGENTS.local.md`, `README.local.md`) are yours: a release never ships
 one (the manifest build refuses it), so an update never replaces or collides with them.
 
+Every pinned file is committed: the update stages each one with `git add -f` (literal paths, so your `.gitignore`
+never keeps an upstream-owned file out) and fails, restoring everything, if any pinned file is missing, untracked or
+differs from what was staged.
+
 An exception covers exactly one file with exactly those bytes until `expires` (UTC). Updates keep it while the
 release still differs from your fix and drop it once the release carries the same bytes. The drift check fails as
 soon as it expires. `.upstream-manifest.json` is the pinned release's manifest, kept so the check runs offline.
@@ -59,5 +63,5 @@ CI: call the reusable workflow, or run `python3 tools/upstream/drift_check.py --
 ```yaml
 jobs:
   upstream-drift:
-    uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.3.0
+    uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.3.1
 ```

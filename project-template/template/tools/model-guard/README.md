@@ -15,7 +15,8 @@ in a script that runs rarely, so every project made from this template runs this
 - Local skips (none by default): folders or files the guard must never read, such as private folders or a
   local secret store. Set `MODEL_GUARD_SKIP_DIRS` / `MODEL_GUARD_SKIP_FILES` (comma-separated), or keep them in
   your own `.model-guard.json` (`{"skip_dirs": [...], "skip_files": [...]}`; or `--config FILE`,
-  `$MODEL_GUARD_CONFIG`). A name matches anywhere; an entry with `/` matches one path. A bad config exits 2.
+  `$MODEL_GUARD_CONFIG`). A name matches anywhere; an entry with `/` matches one path. A bad config exits 2,
+  and so does a config that is a symbolic link or sits under one (it is read through no-follow descriptors).
 - Symbolic links (files or folders) are never followed or read: folders are walked and files read through no-follow descriptors. A named path with a `..` segment is refused, and every folder on a named path, top-level one included, must be a real folder.
 - Tests: `tests/test_model_guard.py` (offline). CI: `.github/workflows/model-guard.yml` runs the tests
   and the scan on every pull request and push to main, and `--check-source` weekly (Mondays 13:17 UTC).

@@ -18,7 +18,8 @@
 #   4. rewrites .upstream.json {repo, tag, commit, manifest_sha256, paths, exceptions, kind, mechanism} and keeps
 #      the release manifest as .upstream-manifest.json for the offline drift check;
 #   5. runs tools/upstream/post-update if present (your overlay hook: regenerate derived files, run tests);
-#   6. commits "upgrade to vX.Y.Z". Any failure: every touched file restored from a journal (ignored files too),
+#   6. stages every pinned file with `git add -f -- <path>` (a .gitignore match never keeps one out), checks each
+#      is tracked with the bytes on disk, and commits "upgrade to vX.Y.Z". Any failure: every touched file restored from a journal (ignored files too),
 #      branch deleted, original branch checked out.
 # Never run it with secrets in the environment; it needs none (public upstream, read only).
 set -euo pipefail

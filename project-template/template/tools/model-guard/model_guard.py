@@ -12,7 +12,8 @@ where /tmp is itself a link, name the real folder. Folders are walked and files 
 Local skips (folders or files never read, for example private folders or local secret stores): none by default.
   MODEL_GUARD_SKIP_DIRS, MODEL_GUARD_SKIP_FILES   comma-separated; paths relative to the current folder
   config file {"skip_dirs": [...], "skip_files": [...]}: --config FILE, else $MODEL_GUARD_CONFIG, else
-    ./.model-guard.json when it exists; paths relative to the config file's folder
+    ./.model-guard.json when it exists; paths relative to the config file's folder. The config file is read through
+    a no-follow descriptor like every other file: a symbolic link at it or on its path (or '..') exits 2.
 An entry without "/" is a name and matches that folder or file name anywhere; an entry with "/" is a path and
 matches that one folder or file. Env and config entries add up.
 """
@@ -80,12 +81,27 @@ class ConfigError(Exception):
 
 
 def load_config(path):
-    """(skip_dirs, skip_files) entries from a JSON config file."""
+    """(skip_dirs, skip_files) entries from a JSON config file, read through a no-follow descriptor: a symbolic link
+    at the file or on any folder on its path, or a '..' segment, is refused."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        fd = open_named(path)
+    except Refused:
+        raise ConfigError("refused (a symbolic link or a '..' segment on its path)")
     except FileNotFoundError:
         raise ConfigError("not found")
-    except (OSError, UnicodeDecodeError, ValueError) as e:
+    except OSError as e:
+        raise ConfigError(f"not readable ({type(e).__name__})")
+    try:
+        raw = _read(fd)
+    except OSError as e:
+        raise ConfigError(f"not readable ({type(e).__name__})")
+    finally:
+        os.close(fd)
+    if raw is None:
+        raise ConfigError("not a regular file of at most 2 MB")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as e:
         raise ConfigError(f"not readable as JSON ({type(e).__name__})")
     if not isinstance(data, dict) or set(data) - {"skip_dirs", "skip_files"}:
         raise ConfigError("must be an object with only skip_dirs and skip_files")
@@ -104,7 +120,7 @@ def config_path(arg=None):
         return Path(arg)
     if os.environ.get("MODEL_GUARD_CONFIG"):
         return Path(os.environ["MODEL_GUARD_CONFIG"])
-    return Path(CONFIG_NAME) if Path(CONFIG_NAME).is_file() else None
+    return Path(CONFIG_NAME) if os.path.lexists(CONFIG_NAME) else None  # a link there is refused by load_config, not skipped
 
 
 def split(entries, base):
@@ -125,7 +141,7 @@ def local_skips(config=None):
     path = config_path(config)
     if path is not None:
         cdirs, cfiles = load_config(path)
-        base = path.resolve().parent
+        base = Path(os.path.abspath(path)).parent  # load_config refused any link on the path, so no resolve() is needed
         n, p = split(cdirs, base); dir_names |= n; dir_paths |= p
         n, p = split(cfiles, base); file_names |= n; file_paths |= p
     return dir_names, file_names, dir_paths | file_paths

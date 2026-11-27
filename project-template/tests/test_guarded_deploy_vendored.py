@@ -12,9 +12,9 @@ DELIVERY = ROOT / "template" / "rules" / "delivery.md"
 # A change to any of these files needs a reviewed PR that updates the pins here.
 PINNED_SHA256 = {
     "guarded-deploy.sh": "31870ea3383ea2d68f45ec8e1f6bdd392883d346590a2cab274090f8ac47eab2",
-    "guarded_deploy.py": "aad5f432a246cf39979dff459d8098859bcbb6fed3698c8e8b2ca5757ab6b701",
-    "tests/test_guarded_deploy.py": "62b9da20b0fa63c1711ff677d408e0ee4cb276b5dcceec38c4d516f3a8c873d1",
-    "README.md": "d6d83bd1661b0aa2cc7fba9a9a7f56b1f8fa1efceb39c65b5f5b22dcceb38541",
+    "guarded_deploy.py": "e7c3a718a501311ca720a8e43f9f01620a22dc7b76eb6610b2cf6f30928055be",
+    "tests/test_guarded_deploy.py": "39c76673a4ee860be69d3635a3613301e039da1bc99f8ef8a87b02bf548bd88e",
+    "README.md": "b7a2eed43ab2c6551e763098e9891a765ef3f5db190d921317c089ccf4212359",
     "tests/test_real_wrangler.py": "491a18a32b98c98808ca7d651833545477011f8db5e38e7f820e25009b7978ff",
 }
 

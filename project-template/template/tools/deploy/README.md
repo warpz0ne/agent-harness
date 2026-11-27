@@ -88,8 +88,11 @@ guard accepts, with nothing added or reordered. Every other `d1` command (`execu
 - M4. **Migrations folder inside the checkout** (94): wrangler reads `<migrations_dir>/*.sql`
   (default `./migrations`), relative to `wrangler.jsonc`. `migrations_dir` must be a non-empty relative
   path with no `..` part; the folder and every entry directly in it must resolve (symlinks followed)
-  inside the fresh checkout. `migrations_pattern` is refused, since a glob is not checked. So the
-  migration files are exactly the commit's.
+  inside the fresh checkout. `migrations_pattern` is refused, since a glob is not checked. The folder
+  must exist and not be the checkout's root, and the folder and every `.sql` file in it (by their real
+  paths) must be tracked and committed at `HEAD` (`git --literal-pathspecs ls-files --error-unmatch`, `git --literal-pathspecs diff --quiet HEAD`),
+  so an ignored or untracked file (for example one the install put under `node_modules/`) is refused. So
+  the migration files are exactly the commit's.
 - M5. **Someone to answer** (95): wrangler asks before applying only when stdin and stdout are
   terminals and `CI` (or Cloudflare's `CF_PAGES` / `WORKERS_CI`) is not set; otherwise it applies
   without asking (wrangler 4.156.0, `confirm` and `isNonInteractiveOrCI`; unverified against wrangler
@@ -168,7 +171,7 @@ Workers built by wrangler; other tools need the guard extended first.
 | 91 | migration: the install changed a tracked file or left untracked / other ignored files than `node_modules/`, or there is a `.wrangler/deploy/` | no |
 | 92 | migration: `wrangler d1 migrations apply` failed: check `wrangler d1 migrations list <database_name> --remote` (wrangler rolls back the failing migration; earlier ones stay applied) | no (schema may have changed) |
 | 93 | nothing uploaded: the scanned `dist/` could not be moved aside (or `dist-scanned/` already existed), the moved copy no longer matches the scanned digest, or the upload's `--outdir` (`dist/`) still exists; the log says which | no |
-| 94 | migration: `migrations_dir` is absolute, has a `..` part, is empty, resolves outside the fresh checkout (or an entry in it does), or `migrations_pattern` is set | no |
+| 94 | migration: `migrations_dir` is absolute, has a `..` part, is empty, resolves outside the fresh checkout (or an entry in it does), or `migrations_pattern` is set; or the folder is missing, is the checkout's root, or it or a `.sql` file in it is not tracked and committed at `HEAD` | no |
 | 95 | migration: stdin or stdout is not a terminal, or the guard is not the terminal's foreground job, so wrangler would apply without asking; add `--yes-noninteractive` to apply without a question | no |
 | 96 | git is older than 2.32 (it would read the user's git config), or `git --version` failed | no |
 | 130 | migration: the guard was interrupted (SIGTERM, SIGHUP, SIGINT to the guard); wrangler's group was stopped and waited for, and its exit code is in `DEPLOY-EXIT`. For a deploy, 130 appears only in the `DEPLOY-EXIT` line (the process ends with a traceback) | no (schema may have changed) |

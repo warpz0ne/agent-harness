@@ -128,6 +128,46 @@ class ScanTest(unittest.TestCase):
                 self.assertNotIn("SENTINEL", r.stdout + r.stderr)
             self.assertEqual(self.run_guard(d, "--config", str(Path(d, "missing.json"))).returncode, 2)
 
+    def test_config_that_is_or_sits_under_a_link_is_refused(self):
+        with tempfile.TemporaryDirectory() as outside, tempfile.TemporaryDirectory() as d:
+            Path(d, "x.md").write_text("claude-opus-4-1")
+            Path(outside, "guard.json").write_text(json.dumps({"skip_dirs": [], "skip_files": ["SENTINEL-x.md", "x.md"]}))
+            Path(d, ".model-guard.json").symlink_to(Path(outside, "guard.json"))  # the default name, linked out
+            r = self.run_guard(".", cwd=d)
+            self.assertEqual(r.returncode, 2, r.stdout)
+            self.assertIn("refused", r.stdout)
+            self.assertNotIn("SENTINEL", r.stdout + r.stderr)
+            Path(d, "linked").symlink_to(outside)
+            Path(d, "sub").mkdir()
+            for args in (("--config", str(Path(d, ".model-guard.json"))),   # --config naming the link
+                         ("--config", str(Path(d, "linked", "guard.json"))),  # a linked folder on the way
+                         ("--config", "sub/../.model-guard.json")):           # '..'
+                with self.subTest(args):
+                    r = self.run_guard(".", *args, cwd=d)
+                    self.assertEqual(r.returncode, 2, r.stdout)
+                    self.assertNotIn("SENTINEL", r.stdout + r.stderr)
+            r = self.run_guard(".", cwd=d, MODEL_GUARD_CONFIG=str(Path(d, "linked", "guard.json")))
+            self.assertEqual(r.returncode, 2, r.stdout)
+            Path(d, ".model-guard.json").unlink()
+            Path(d, ".model-guard.json").write_text(Path(outside, "guard.json").read_text())  # the same content, not a link
+            r = self.run_guard(".", cwd=d)
+            self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_config_is_read_through_a_no_follow_descriptor(self):
+        calls, real = [], mg.open_named
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d, "c.json")
+            cfg.write_text('{"skip_dirs": ["a"]}')
+            try:
+                mg.open_named = lambda p, *a: calls.append(os.fspath(p)) or real(p, *a)
+                self.assertEqual(mg.load_config(cfg), ({"a"}, set()))
+            finally:
+                mg.open_named = real
+            self.assertEqual(calls, [str(cfg)])
+            Path(d, "dir.json").mkdir()
+            with self.assertRaises(mg.ConfigError):
+                mg.load_config(Path(d, "dir.json"))
+
     def test_symbolic_links_are_never_followed(self):
         with tempfile.TemporaryDirectory() as outside, tempfile.TemporaryDirectory() as d:
             Path(outside, "secret.json").write_text('"claude-opus-4-1"')

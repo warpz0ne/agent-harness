@@ -360,7 +360,16 @@ def migrations_inside(src, db):  # wrangler 4.156.0 reads <migrations_dir>/*.sql
         return False
     root, d = os.path.realpath(src), os.path.realpath(os.path.join(src, raw))  # realpath follows every symlink on the way
     inside = lambda p: os.path.commonpath([root, os.path.realpath(p)]) == root
-    return inside(d) and (not os.path.isdir(d) or all(inside(os.path.join(d, n)) for n in os.listdir(d)))
+    if not inside(d) or not os.path.isdir(d) or not all(inside(os.path.join(d, n)) for n in os.listdir(d)):
+        return False
+    rel = lambda p: os.path.relpath(os.path.realpath(p), root)  # as git names it: the real path, symlinks resolved
+    sql = [os.path.join(d, n) for n in os.listdir(d) if n.lower().endswith(".sql")]
+    if rel(d) == "." or any(not os.path.isfile(f) for f in sql):  # never the checkout's root; every .sql is a regular file
+        return False
+    # tracked and committed at HEAD: the folder, every .sql in it, and nothing in the folder differs from HEAD.
+    # Literal pathspecs, so a name with glob characters (000[1].sql) never matches a different, tracked file.
+    return all(git(src, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", rel(p)) is not None for p in [d, *sql]) \
+        and git(src, "--literal-pathspecs", "diff", "--quiet", "HEAD", "--", rel(d)) is not None
 def prepare_migration(o, sha, run, src, runner):  # checks M0-M4 (README.md): the migration files applied are exactly the commit's
     fresh_checkout(o, sha, run, src)
     try:
@@ -378,7 +387,8 @@ def prepare_migration(o, sha, run, src, runner):  # checks M0-M4 (README.md): th
         ok = False
     if not ok:
         raise Refuse(94, "migrations_dir must be a relative folder inside the fresh checkout, with no ../, no symlink leading out "
-                         "and no migrations_pattern", sha, run)
+                         "and no migrations_pattern, and the folder and every .sql file in it must be tracked and committed at HEAD",
+                     sha, run)
 def interrupt(signum, frame):
     raise KeyboardInterrupt(f"signal {signum}")
 def on_hangup_or_term(handler):  # so cleanup, the process-group kill and the closing log line run on SIGTERM/SIGHUP too

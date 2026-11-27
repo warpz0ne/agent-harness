@@ -12,9 +12,9 @@ README = TOOL / "README.md"
 
 # Pinned sha256 of the guard, its list and its tests. A change needs a reviewed PR that updates these pins.
 PINNED_SHA256 = {
-    "model_guard.py": "b7f3d5d8513e8b2731e47d9ca7c098326768ac42acafe6e050e431ca5b8eb67c",
+    "model_guard.py": "5c410de6956702c5d2dab6e53783a61d889ab19b84e00f1367d0b34eed03e62c",
     "retired-claude-models.txt": "b6c35c77e42400a9ad5d42e0745deefe4fe31e8308870a949db12c6419267339",
-    "tests/test_model_guard.py": "8d9c89d5eb457c7bb89fe1c1f092b3e7dc7744fcf06d66faba6886bab2f83558",
+    "tests/test_model_guard.py": "e86ea93c6ad0392838863d63db51b4b8c1b2b2cc3a325161cebf0fc525975d0b",
 }
 CI_SHA256 = "a24abb7fcbcd3dd072f9db5413469691ecde30930f91529652ba8b4d4d79878c"  # .github/workflows/model-guard.yml
 TEMPLATE_CI = ROOT / "template" / ".github" / "workflows" / "model-guard.yml"
@@ -127,7 +127,7 @@ def test_unit_tests_pass_under_unittest():
     r = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(TOOL / "tests")],
                        cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "Ran 17 tests" in r.stderr
+    assert "Ran 19 tests" in r.stderr
 
 
 def test_quality_rules_require_model_guard_in_ci():
