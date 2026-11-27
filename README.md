@@ -18,11 +18,11 @@ Requirements: git, Python 3.10+, [Copier](https://copier.readthedocs.io) (`pipx 
 
 ```bash
 # 1. Your private memory repo (keep it PRIVATE)
-copier copy --vcs-ref v0.1.0 -d kind=personal-memory gh:warpz0ne/personal-agent-harness my-memory
+copier copy --vcs-ref v0.2.0 -d kind=personal-memory gh:warpz0ne/personal-agent-harness my-memory
 cd my-memory && git init -b main && python3 -m unittest discover -s framework/tests
 
 # 2. A new project with the harness rules baked in
-copier copy --vcs-ref v0.1.0 -d kind=project-template gh:warpz0ne/personal-agent-harness my-project
+copier copy --vcs-ref v0.2.0 -d kind=project-template gh:warpz0ne/personal-agent-harness my-project
 ```
 
 Every generated repo has one canonical rule file, `AGENTS.md`, plus thin pointers for tools that look elsewhere.
@@ -45,6 +45,7 @@ Route review and testing to vendors other than the builder's (see `harness/examp
 ## How updates flow
 
 - Generated repos: `copier update --vcs-ref vX.Y.Z` pulls a new release; your answers live in `.copier-answers.yml`.
+- Repos that keep upstream files next to private ones: copy `tools/upstream/` into your repo, then `tools/upstream/update.sh vX.Y.Z --init <kind>` once and `tools/upstream/update.sh vX.Y.Z` for each release. It pins the tag, commit and `UPSTREAM-MANIFEST.json` digest in `.upstream.json`; `tools/upstream/drift_check.py` (or the reusable `.github/workflows/upstream-drift.yml`) fails CI when an upstream-owned file drifts; `tools/upstream/workflows/upstream-upgrade.yml` opens a weekly draft upgrade PR.
 - Releases are tagged `vX.Y.Z` for the whole repo; `CHANGELOG.md` has a section per part.
 - Pin a tag. Never track `main` in production.
 

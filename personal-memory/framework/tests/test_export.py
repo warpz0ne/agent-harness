@@ -8,15 +8,28 @@ import tools.config as config
 import tools.export_framework as ex
 import tools.privacy_tokens as pt
 
+def _walk(src):
+    """Every regular file under src (forward slashes), caches skipped: what git would track in a clean checkout."""
+    out = []
+    for d, dirs, names in os.walk(src):
+        dirs[:] = [x for x in dirs if x != "__pycache__"]
+        out += [os.path.relpath(os.path.join(d, n), src).replace(os.sep, "/") for n in names if not n.endswith(".pyc")]
+    return sorted(out)
+
 class Export(unittest.TestCase):
     def test_export_passes(self):
         if not pt.real_data(config.load_config()):
             self.skipTest("data layer is absent (standalone framework or template data): nothing private to scan for")
-        log = []
-        with tempfile.TemporaryDirectory() as t:
-            target = os.path.join(t, "framework-export")
-            code = ex.export(target, out=log.append)
-            names = set(os.listdir(target))
+        log, real = [], ex.tracked_files
+        try: real()
+        except ex.ExportError:                                # not a git checkout (e.g. a fresh copy): list files instead
+            ex.tracked_files = lambda *a, **k: _walk(config.FRAMEWORK_DIR)
+        try:
+            with tempfile.TemporaryDirectory() as t:
+                target = os.path.join(t, "framework-export")
+                code = ex.export(target, out=log.append)
+                names = set(os.listdir(target))
+        finally: ex.tracked_files = real
         self.assertEqual(code, 0, "\n".join(log))
         self.assertIn("tools", names); self.assertIn("tests", names); self.assertIn(config.CONFIG_NAME, names)
         self.assertNotIn("framework", names); self.assertNotIn(".git", names)

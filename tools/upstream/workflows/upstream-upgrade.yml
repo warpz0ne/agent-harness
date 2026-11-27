@@ -1,0 +1,116 @@
+# Weekly upgrade PR for a repo that pins personal-agent-harness. Copy to .github/workflows/upstream-upgrade.yml.
+#
+# Needs: tools/upstream/ (update.sh, update.py, upstream.py, drift_check.py) in the repo, a GitHub App installed on
+# it with contents, pull-requests, issues (label) and workflows write, and the secrets ARCH_REFRESH_APP_ID and
+# ARCH_REFRESH_APP_PRIVATE_KEY. The PR is opened with the App token, not GITHUB_TOKEN, because PRs opened with
+# GITHUB_TOKEN do not trigger the required checks.
+#
+#   check    (no secrets) highest stable vX.Y.Z upstream; stop if it equals the pin or the open upgrade PR's tag
+#   update   (no secrets) tools/upstream/update.sh <tag> on branch upstream/<tag>; result handed on as a git bundle
+#   open-pr  (App token only) push the bundled branch, open ONE draft PR "upgrade to <tag>";
+#            conflicts -> label needs-conflict-resolution (drift check fails CI until resolved by hand)
+name: upstream-upgrade
+on:
+  schedule:
+    - cron: "23 13 * * 1"        # Mondays 13:23 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: upstream-upgrade
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          latest="$(bash tools/upstream/update.sh --latest)"
+          pinned="$(python3 -c 'import json;print(json.load(open(".upstream.json"))["tag"])')"
+          open="$(gh pr list --repo "$REPO" --state open --json headRefName --jq '.[].headRefName' | grep '^upstream/v' || true)"
+          echo "latest=$latest pinned=$pinned open=${open:-none}"
+          if [ "$latest" = "$pinned" ]; then echo "already pinned to $latest"; exit 0; fi
+          if [ "$open" = "upstream/$latest" ]; then echo "upgrade PR for $latest is open; leaving its head alone"; exit 0; fi
+          if [ -n "$open" ]; then echo "::warning::another upgrade PR is open ($open); close it to move to $latest"; exit 0; fi
+          echo "tag=$latest" >> "$GITHUB_OUTPUT"
+  update:
+    needs: check
+    if: needs.check.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: python3 -m pip install --quiet "copier==9.19.1" pytest
+      - name: Update (no secrets in this job)
+        id: up
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set +e
+          base="$(git rev-parse HEAD)"
+          bash tools/upstream/update.sh "$TAG" --allow-conflicts
+          code=$?
+          set -e
+          if [ "$code" != 0 ] && [ "$code" != 3 ]; then echo "update failed ($code)"; exit "$code"; fi
+          echo "conflicts=$([ "$code" = 3 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          git bundle create "$RUNNER_TEMP/upgrade.bundle" "$base..upstream/$TAG"
+          echo "$code" > "$RUNNER_TEMP/exit-code"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-bundle
+          path: |
+            ${{ runner.temp }}/upgrade.bundle
+            ${{ runner.temp }}/exit-code
+          retention-days: 3
+  open-pr:
+    needs: [check, update]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false, fetch-depth: 0, path: work }
+      - uses: actions/download-artifact@v4
+        with: { name: upgrade-bundle, path: bundle }
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.ARCH_REFRESH_APP_ID }}
+          private-key: ${{ secrets.ARCH_REFRESH_APP_PRIVATE_KEY }}
+      - name: Push branch and open the draft PR (runs no repository code)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          cd work                       # checkout only: no repository code runs in this job
+          git fetch -q ../bundle/upgrade.bundle "upstream/$TAG:upstream/$TAG"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            push -q "$SERVER/$REPO.git" "upstream/$TAG:refs/heads/upstream/$TAG"
+          body="Automated upgrade of the personal-agent-harness pin to $TAG (tools/upstream/update.sh). Review the release's CHANGELOG entry and its Architecture impact section."
+          if [ "$(cat ../bundle/exit-code)" = 3 ]; then
+            gh label create needs-conflict-resolution --repo "$REPO" --color B60205 --force >/dev/null
+            gh pr create --repo "$REPO" --draft --base "${{ github.event.repository.default_branch }}" \
+              --head "upstream/$TAG" --title "upgrade to $TAG" --label needs-conflict-resolution \
+              --body "$body Conflicts are written inline; CI fails until they are resolved by hand."
+          else
+            gh pr create --repo "$REPO" --draft --base "${{ github.event.repository.default_branch }}" \
+              --head "upstream/$TAG" --title "upgrade to $TAG" --body "$body"
+          fi

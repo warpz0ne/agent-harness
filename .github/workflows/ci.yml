@@ -28,12 +28,17 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false }
-      - run: pip install pytest jinja2
+      - run: pip install pytest jinja2 copier==9.19.1
       - name: personal-memory
         working-directory: personal-memory
         run: python3 -m unittest discover -s framework/tests && python3 framework/tools/graphlib.py check
+      - name: personal-memory framework stays generic (exports clean, no personal values)
+        working-directory: personal-memory
+        run: python3 framework/tools/export_framework.py "$RUNNER_TEMP/framework-export"
+      - name: UPSTREAM-MANIFEST.json is current
+        run: python3 tools/upstream/manifest.py --check
       - name: project-template
         working-directory: project-template
         run: python3 -m pytest -q -p no:cacheprovider
-      - name: harness and root
+      - name: harness, root and tools/upstream
         run: python3 -m unittest discover -s harness/tests && python3 -m pytest -q -p no:cacheprovider tests
