@@ -5,7 +5,7 @@ A private, plain-files library about one person (you) that any AI assistant can 
 ## Set up (5 minutes)
 
 ```bash
-copier copy --vcs-ref v0.2.0 -d kind=personal-memory gh:warpz0ne/personal-agent-harness my-memory
+copier copy --vcs-ref v0.3.0 -d kind=personal-memory gh:warpz0ne/personal-agent-harness my-memory
 cd my-memory && git init -b main
 python3 -m unittest discover -s framework/tests     # all green on the example data
 python3 framework/tools/graphlib.py check
@@ -44,3 +44,5 @@ The framework's identifier scan (`framework/tools/graphlib.py check`) and export
 | `memory.config.json` | Where the data lives; the only link between framework and data |
 
 Importing another assistant's memory: `framework/IMPORT_MERGE.md` and `framework/tools/takeout.py`.
+
+Finding a fact without loading the whole store: `python3 framework/tools/search.py query "..." [--as-of YYYY-MM-DD]` (`framework/docs/SEARCH.md`). Measuring whether recall works: `framework/docs/MEMEVAL.md`. Sensitive categories: `framework/docs/SENSITIVE-CATEGORIES.md`.

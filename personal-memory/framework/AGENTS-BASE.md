@@ -57,7 +57,7 @@ Paths are relative to the data directory named in `memory.config.json` (`<data>`
 | 2 | `<data>/PROFILE.md` | Identity, preferences, communication style |
 | 3 | `<data>/PROCESSES.md` | Delegation, routing, decision-card format |
 | 4 | `<data>/CONFLICTS.md` | Known unresolved uncertainties (read before acting) |
-| 5 | `<data>/FACTS.jsonl` | Full record set — load only if task requires granular fact lookup |
+| 5 | `<data>/FACTS.jsonl` | Full record set — load only if task requires granular fact lookup; search it (`tools/search.py query`, docs/SEARCH.md) instead of reading it whole |
 | 6 | `<data>/FAMILY.md` | Family/household data — load only for tasks that require it |
 | 7 | `<data>/HEALTH_INDEX.md` | Health, insurance and employer benefits (elections, price list, plan rules, preferences) — load only for health, insurance or benefits tasks |
 | 8 | `<data>/graph/NODES.jsonl`, `<data>/graph/EDGES.jsonl`, `<data>/DEADLINES.jsonl` | Entities, typed links and dated obligations that point back at facts and index rows — load only for entity, relationship or deadline lookups. Schema: [docs/GRAPH-DESIGN.md](docs/GRAPH-DESIGN.md); validate with `python3 framework/tools/graphlib.py check` |

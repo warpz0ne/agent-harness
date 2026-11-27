@@ -15,11 +15,52 @@ import upstream as up
 BOT = ["-c", "user.name=upstream-update", "-c", "user.email=upstream-update@users.noreply.github.com"]
 
 
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+DIRFLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | NOFOLLOW
+
+
 class Txn:
-    """Journal of file changes inside repo, so a failed update restores every byte it touched."""
+    """Journal of file changes inside repo, so a failed update restores every byte it touched.
+
+    Every write, delete and restore walks the path one directory at a time from the repository root with
+    O_NOFOLLOW (openat-style, dir_fd), so a symbolic link anywhere on the path, even one that appears after the
+    plan's safe_path check, makes the operation fail instead of reaching outside the repository."""
 
     def __init__(self, repo):
-        self.repo, self.saved, self.created, self.dirs = repo, {}, [], []
+        self.repo, self.saved, self.created, self.dirs = os.path.abspath(repo), {}, [], []
+
+    def _parent_fd(self, rel, mkdirs=False):
+        """(fd of rel's parent directory, leaf name), reached without following any link; caller closes fd."""
+        parts = up.check_rel(rel)
+        fd, cur = os.open(self.repo, DIRFLAGS), self.repo
+        try:
+            for p in parts[:-1]:
+                cur = os.path.join(cur, p)
+                try:
+                    nfd = os.open(p, DIRFLAGS, dir_fd=fd)
+                except FileNotFoundError:
+                    if not mkdirs:
+                        raise
+                    os.mkdir(p, 0o777, dir_fd=fd)
+                    self.dirs.append(cur)
+                    nfd = os.open(p, DIRFLAGS, dir_fd=fd)
+                os.close(fd)
+                fd = nfd
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd, parts[-1]
+
+    def _put(self, rel, data, mode):
+        fd, leaf = self._parent_fd(rel, mkdirs=True)
+        try:
+            f = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | NOFOLLOW, 0o666, dir_fd=fd)
+        finally:
+            os.close(fd)
+        with os.fdopen(f, "wb") as fh:
+            fh.write(data)
+            if mode is not None:
+                os.fchmod(fh.fileno(), mode)
 
     def _remember(self, rel):
         full = up.safe_path(self.repo, rel)
@@ -27,48 +68,59 @@ class Txn:
             if os.path.lexists(full):
                 if os.path.isdir(full):
                     raise up.UpstreamError(f"{rel}: a local directory sits where upstream has a file")
-                with open(full, "rb") as f:
-                    self.saved[rel] = (f.read(), os.stat(full).st_mode & 0o777)
+                fd, leaf = self._parent_fd(rel)
+                try:
+                    f = os.open(leaf, os.O_RDONLY | NOFOLLOW, dir_fd=fd)
+                finally:
+                    os.close(fd)
+                with os.fdopen(f, "rb") as fh:
+                    self.saved[rel] = (fh.read(), os.fstat(fh.fileno()).st_mode & 0o777)
             else:
                 self.created.append(rel)
         return full
 
     def write(self, rel, data, mode=None):
-        full = self._remember(rel)
-        d, missing = os.path.dirname(full), []
-        while not os.path.isdir(d):
-            missing.append(d)
-            d = os.path.dirname(d)
-        for m in reversed(missing):
-            os.mkdir(m)
-            self.dirs.append(m)
-        with open(full, "wb") as f:
-            f.write(data)
-        if mode is not None:
-            os.chmod(full, mode)
+        self._remember(rel)
+        self._put(rel, data, mode)
 
     def remove(self, rel):
         full = self._remember(rel)
         if os.path.lexists(full):
-            os.remove(full)
+            fd, leaf = self._parent_fd(rel)
+            try:
+                os.unlink(leaf, dir_fd=fd)                  # unlinks a link itself, never its target
+            finally:
+                os.close(fd)
             d = os.path.dirname(full)
-            while os.path.abspath(d) != os.path.abspath(self.repo) and os.path.isdir(d) and not os.listdir(d):
+            while d != self.repo and os.path.isdir(d) and not os.path.islink(d) and not os.listdir(d):
                 os.rmdir(d)
                 d = os.path.dirname(d)
 
-    def rollback(self):
+    def rollback(self, log=lambda s: None):
         for rel in self.created:
-            full = os.path.join(self.repo, rel)
-            if os.path.lexists(full) and not os.path.isdir(full):
-                os.remove(full)
+            try:
+                fd, leaf = self._parent_fd(rel)
+            except OSError:
+                continue
+            try:
+                os.unlink(leaf, dir_fd=fd)
+            except (FileNotFoundError, IsADirectoryError, PermissionError):
+                pass
+            finally:
+                os.close(fd)
         for rel, (data, mode) in self.saved.items():
-            full = os.path.join(self.repo, rel)
-            os.makedirs(os.path.dirname(full), exist_ok=True)
-            with open(full, "wb") as f:
-                f.write(data)
-            os.chmod(full, mode)
+            try:
+                fd, leaf = self._parent_fd(rel, mkdirs=True)
+                try:                                        # a link planted meanwhile is removed, not written through
+                    if os.path.islink(os.path.join(self.repo, rel)):
+                        os.unlink(leaf, dir_fd=fd)
+                finally:
+                    os.close(fd)
+                self._put(rel, data, mode)
+            except OSError as e:
+                log(f"warning: could not restore {rel} ({type(e).__name__}); git restores tracked files next")
         for d in sorted(self.dirs, key=len, reverse=True):
-            if os.path.isdir(d) and not os.listdir(d):
+            if os.path.isdir(d) and not os.path.islink(d) and not os.listdir(d):
                 os.rmdir(d)
 
 
@@ -193,6 +245,8 @@ def main(argv=None):
     ap.add_argument("--allow-conflicts", action="store_true",
                     help="write conflicts inline, commit, exit 3 (the upgrade workflow labels the PR)")
     ap.add_argument("--latest", action="store_true", help="print the highest stable vX.Y.Z tag upstream and exit")
+    ap.add_argument("--overlay", action="append", default=[], metavar="PATH",
+                    help="mark a release path as yours (never written, removed or drift-checked); repeatable, kept in the pin")
     a = ap.parse_args(argv)
     log = lambda s: print(s, file=sys.stderr)
     try:
@@ -250,6 +304,17 @@ def main(argv=None):
             else:
                 new_files, answers_bytes = copier_files(repo, slug, answers, os.path.join(tmp, "git"), a.tag, tmp)
                 extra[answers] = answers_bytes
+            overlay = sorted(up.overlay_of(pin) | set(a.overlay))
+            for rel in overlay:
+                up.check_rel(rel)
+                if rel in (up.PIN_NAME, up.PIN_MANIFEST_COPY, answers):
+                    raise up.UpstreamError(f"{rel} cannot be overlay")
+                log(f"note: {rel}: overlay, left as it is" if rel in new_files
+                    else f"note: {rel}: overlay, and {a.tag} no longer ships it (you may drop it from overlay)")
+            new_files = {k: v for k, v in new_files.items() if k not in overlay}
+            if pin and set(overlay) & set(pin["paths"]):        # newly marked overlay: no longer upstream-owned
+                pin = dict(pin, paths=[p for p in pin["paths"] if p not in overlay],
+                           exceptions=[e for e in pin["exceptions"] if e["path"] not in overlay])
             writes, removes, kept, conflicts = plan(repo, pin, new_files, a.tag, a.allow_conflicts, log)
             if mechanism == "copier":
                 conflicts += [c for c in up.conflict_hits(repo, []) if c not in conflicts]   # stray .rej files
@@ -274,6 +339,8 @@ def main(argv=None):
                    "kind": kind, "mechanism": mechanism, "paths": sorted(new_files), "exceptions": kept}
             if mechanism == "copier":
                 new["answers_file"] = answers
+            if overlay:
+                new["overlay"] = overlay
             up.validate_pin(new)
             txn.write(up.PIN_NAME, (json.dumps(new, indent=2) + "\n").encode("utf-8"))
             txn.write(up.PIN_MANIFEST_COPY, mbytes)
@@ -290,7 +357,7 @@ def main(argv=None):
                 body += "\nConflicts written inline (resolve by hand):\n" + "\n".join("- " + c for c in conflicts) + "\n"
             up.run(["git", "-C", repo] + ([] if has_id else BOT) + ["commit", "-q", "--allow-empty", "-m", body])
         except (up.UpstreamError, OSError) as e:
-            txn.rollback()
+            txn.rollback(log)
             up.git(repo, "reset", "-q", "--hard", check=False)
             up.git(repo, "clean", "-qfd", check=False)              # the tree was clean: only our files are untracked
             up.git(repo, "switch", "-q", *(["--detach", orig] if _is_sha(orig) else [orig]), check=False)

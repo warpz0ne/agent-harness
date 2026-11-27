@@ -1,0 +1,20 @@
+# Memory eval job template for your PRIVATE memory repository. Copy into .github/workflows/ (or add the step to ci.yml).
+# Runs the recall eval on every pull request against your private question set (memory.config.json files.eval_questions).
+# Until that file exists the step prints a note and passes. Nothing leaves the runner; no secrets.
+name: memeval
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  memeval:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Pin to a full commit SHA when you copy this (the repository's own ci.yml shows the form).
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Memory recall eval (recall, stale-answer rate, leaks)
+        # Raise --min-recall as the store and the question set mature. Leaks must stay 0.
+        run: python3 framework/tools/memeval.py --min-recall 0.8 --max-stale-rate 0.1 --max-leaks 0

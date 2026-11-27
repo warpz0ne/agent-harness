@@ -10,6 +10,8 @@ CLI (run from the repository root; in a standalone framework checkout drop the "
   python3 framework/tools/memlib.py merge <export.jsonl> <origin-label>    merge an export into the fact store
   python3 framework/tools/memlib.py tombstone <pm-id> <reason> <YYYY-MM-DD>
   python3 framework/tools/memlib.py revoke <origin-label> <YYYY-MM-DD>
+  python3 framework/tools/memlib.py supersede <old pm-id> <new pm-id>     the new record replaces the old one: the old
+                                                                         one becomes superseded and its valid time closes
 """
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -27,7 +29,25 @@ def _add_origin(rec, origin):
     prov = list(rec.get("provenance") or [])
     if origin not in prov: prov.append(origin)
     rec["provenance"] = prov
-def merge(base, incoming, origin):
+def supersede(facts, old_id, new_id):
+    """The record new_id replaces old_id (both in facts, edited in place). The old record becomes status superseded with
+    superseded_by=new_id, and its valid time closes: valid_to is set, when it has none, to the new record's valid_from,
+    or failing that the new record's date (valid_to is exclusive, so the two windows meet without overlap).
+    Raises ValueError, changing nothing, if either record is missing or dead, the old one is already superseded, or
+    the closing date would fall before the old record's valid_from."""
+    by = {x["id"]: x for x in facts}
+    old, new = by.get(old_id), by.get(new_id)
+    if old_id == new_id: raise ValueError("a record cannot supersede itself")
+    if old is None or new is None: raise ValueError(f"supersede needs both records in the store: {old_id}, {new_id}")
+    if old.get("status") in DEAD + ("superseded",): raise ValueError(f"{old_id} is {old.get('status')}; nothing to supersede")
+    if new.get("status") in DEAD + ("superseded",): raise ValueError(f"{new_id} is {new.get('status')}; it cannot replace a record")
+    close = old.get("valid_to") or new.get("valid_from") or new.get("date")
+    vf = old.get("valid_from")
+    if isinstance(vf, str) and factcheck.period_start(close) < factcheck.period_start(vf):
+        raise ValueError(f"closing {old_id} at {close} would end it before its valid_from {vf}")
+    old.update(status="superseded", superseded_by=new_id, valid_to=close)
+    return facts
+def merge(base, incoming, origin, supersedes=None):
     """Returns (merged, conflicts). Raises ValueError, changing nothing, if the origin label or any incoming
     record fails tools/factcheck.py.
 
@@ -39,7 +59,11 @@ def merge(base, incoming, origin):
       a fact the store does not hold is ignored (its id cannot be checked against text, so it could pre-empt one).
     - Same subject_key with different text, against the store or earlier in the same export => the incoming
       record is kept as conflict-pending (never silently overridden).
+    - supersedes {incoming id: stored id}: an incoming record that names the stored record it replaces takes over its
+      subject_key without a conflict, and supersede() then closes the stored one. Only for records the owner or an
+      explicit superseding statement says replace the old one (SCHEMA.md, supersession).
     """
+    supersedes = dict(supersedes or {})
     if not isinstance(origin, str) or not factcheck.ORIGIN_RE.match(origin):
         raise ValueError(f"origin label {origin!r} must be lowercase letters, digits and hyphens")
     prepared = []
@@ -71,15 +95,23 @@ def merge(base, incoming, origin):
             cur = dict(cur); _add_origin(cur, origin); out[y["id"]] = cur; continue
         k = y.get("subject_key")
         if k and y.get("status") != "tombstoned":
-            if k in by_key and out[by_key[k]].get("status") not in DEAD:
+            if k in by_key and supersedes.get(y["id"]) == by_key[k]:
+                by_key[k] = y["id"]
+            elif k in by_key and out[by_key[k]].get("status") not in DEAD:
                 conflicts.append({"subject_key": k, "existing": by_key[k], "incoming": y["id"], "resolution": "decision_card_needed"})
                 y["status"] = "conflict-pending"
             else:
                 by_key[k] = y["id"]
         out[y["id"]] = y
+    for new_id, old_id in supersedes.items():
+        if old_id not in {x["id"] for x in base}: raise ValueError(f"{old_id} (superseded by {new_id}) is not in the store")
+        if new_id in out and out[new_id].get("status") == "as-recorded" and out.get(old_id, {}).get("status") != "superseded":
+            out[old_id] = dict(out[old_id]); supersede(list(out.values()), old_id, new_id)
     merged = list(out.values())
     known = {x["id"] for x in base}
-    errs = [e for x in merged if x["id"] not in known for e in factcheck.validate_fact(x, where=x["id"], scan=False)]
+    closed = set(supersedes.values())
+    errs = [e for x in merged if x["id"] not in known or x["id"] in closed
+            for e in factcheck.validate_fact(x, where=x["id"], scan=False)]
     if errs: raise ValueError("merge produced invalid records (nothing written):\n" + "\n".join(errs))
     return merged, conflicts
 def _fields(y):
@@ -103,13 +135,13 @@ def save_preserving(path, records, lines=None):
     if os.path.dirname(path): os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as f: f.write("\n".join(out) + "\n")
     return changed
-def merge_file(facts_path, incoming, origin, on_conflicts=None):
+def merge_file(facts_path, incoming, origin, on_conflicts=None, supersedes=None):
     """Merge into the fact-store file (see save_preserving). Returns (added, changed, conflicts).
     Nothing is written if validation fails. on_conflicts(conflicts) runs before the fact store is written, so a
     failure recording the conflicts leaves the store unchanged."""
     lines = _read_lines(facts_path)
     base = [json.loads(l) for l in lines]
-    merged, conflicts = merge(base, incoming, origin)
+    merged, conflicts = merge(base, incoming, origin, supersedes)
     if conflicts and on_conflicts: on_conflicts(conflicts)
     known = {r["id"] for r in base}
     changed = save_preserving(facts_path, merged, lines)
@@ -183,6 +215,12 @@ def main(argv):
         print(f"Merged: {added} added, {changed} already on record, {len(conflicts)} conflicts need decision cards")
     elif cmd == "tombstone" and len(argv) == 5:
         tombstone(facts, argv[2], argv[3], argv[4]); save_preserving(facts_path, facts); print("Tombstoned", argv[2])
+    elif cmd == "supersede" and len(argv) == 4:
+        try: supersede(facts, argv[2], argv[3])
+        except ValueError as e: print("ERROR", e); return 1
+        errs = [e for x in facts if x["id"] == argv[2] for e in factcheck.validate_fact(x, where=x["id"], scan=False)]
+        if errs: print("ERROR", "\n".join(errs)); return 1
+        save_preserving(facts_path, facts); print("Superseded", argv[2], "by", argv[3])
     elif cmd == "revoke" and len(argv) == 4:
         revoke_source(facts, argv[2], argv[3]); save_preserving(facts_path, facts); print("Revoked origin:", argv[2])
     else:

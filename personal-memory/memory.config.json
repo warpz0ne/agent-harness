@@ -13,7 +13,9 @@
     "conflicts_pending": "conflicts-pending.json",
     "family": "FAMILY.md",
     "owner_rules": "OWNER.md",
-    "scan_acknowledged": "SCAN-ACKNOWLEDGED.jsonl"
+    "scan_acknowledged": "SCAN-ACKNOWLEDGED.jsonl",
+    "sensitive_policy": "SENSITIVE_POLICY.json",
+    "eval_questions": "eval/QUESTIONS.jsonl"
   },
   "pointer_files": [
     "CLAUDE.md",
@@ -29,5 +31,8 @@
   "allowed_email_literals": [],
   "private_tokens_extra": [],
   "expect_authority_claim_records": false,
-  "expect_open_items": false
+  "expect_open_items": false,
+  "search_index": ".memory-index/search.sqlite",
+  "search": {"embeddings": {"enabled": false, "module": null}},
+  "stale_after_days": {"semantic": 365, "rule": 365}
 }

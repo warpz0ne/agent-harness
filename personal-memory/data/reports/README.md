@@ -23,3 +23,13 @@ A metadata-only measurement of a connected source before it is harvested (`frame
 ## Gap report (`GAPS-YYYY-WW.md`)
 
 The weekly list of open gaps (`python3 framework/tools/graphlib.py gaps`), grouped by who is looking.
+
+## Stale report (`STALE.md`)
+
+The one report that is rewritten rather than dated: the current list of records to re-check, written weekly by
+`python3 framework/tools/stale_report.py` (template workflow: `framework/templates/workflows/stale-report.yml`).
+
+- **Summary table:** facts past `review_by`, facts past the age limit for their memory class, live facts whose
+  `valid_to` has passed, graph records past `review_by`, facts with no tier.
+- **One section per check:** dates, ages and record ids only, never record text.
+- **What to do:** re-verify and set a new `review_by`, supersede, or tombstone.

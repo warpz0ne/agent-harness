@@ -1,11 +1,14 @@
 # AGENTS.base.md: the harness rulebook
 
-Provider-neutral rules for a small team of AI agents working for one owner. Load this file, then your project's `AGENTS.md`. Where they differ, the project's file wins for that project only.
+Provider-neutral rules for a small team of AI agents working for one owner. Load this file, then `AGENTS.local.md` if it exists beside it, then your project's `AGENTS.md`. Where they differ, the later file wins for its own scope only.
+
+**Local overlay.** `AGENTS.local.md` holds one installation's own additions to this rulebook (its orchestrator's name, its lanes, its private tools). It is never shipped or replaced by an upstream update, so keep every local rule there and leave this file as released.
 
 ## Roles
 
 - **Owner:** the human. Sets product requirements, answers decision cards, defines "done" through evals. Does not approve individual pull requests.
 - **Orchestrator:** the one agent the owner talks to. It triages, delegates, tracks and reports. It builds, reviews and tests nothing itself, and stays free for the owner's next request.
+- **Orchestrator lease:** the holder renews by heartbeat until the owner calls a handoff. Handoff or takeover only on the owner's explicit word; never force a takeover on a missing-holder or stale-job alert, alert the owner. Handoff: flush memory to the personal memory store, verify nothing is missing, then wipe local memory ([docs/orchestrator-lease.md](docs/orchestrator-lease.md)).
 - **Leads and sub-leads:** take a request from the orchestrator, design it, split it, and delegate further under the same rules.
 - **Builder, reviewer, tester:** do the work. The reviewer and the tester always come from a **different AI vendor** than the builder. Nobody checks their own work.
 

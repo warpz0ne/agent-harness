@@ -19,6 +19,10 @@ memory.config.json fields (all optional; defaults in DEFAULTS):
   allowed_email_literals address-shaped strings the raw-email check ignores (e.g. a role address of a product)
   private_tokens_extra   extra names the framework guard test must never find in a framework file
   manifest               name of the checksum file, relative to the root
+  search_index           the derived search index, relative to the root (rebuildable; never committed)
+  search                 {"embeddings": {"enabled": false, "module": null}}: optional local embeddings hook
+                         (tools/search.py); off by default, and the framework never calls a network service
+  stale_after_days       age limits by memory class for the stale report (tools/stale_report.py)
 
 CLI:  python3 framework/tools/config.py        print the resolved root, data directory and file paths
 """
@@ -42,12 +46,17 @@ DEFAULTS = {
         "owner_rules": "OWNER.md",
         "inbox_triage": "INBOX_TRIAGE.json",
         "scan_acknowledged": "SCAN-ACKNOWLEDGED.jsonl",
+        "sensitive_policy": "SENSITIVE_POLICY.json",
+        "eval_questions": "eval/QUESTIONS.jsonl",
     },
     "pointer_files": [],
     "generic_root_files": [],
     "allowed_email_literals": [],
     "private_tokens_extra": [],
     "manifest": "MANIFEST.sha256",
+    "search_index": ".memory-index/search.sqlite",
+    "search": {"embeddings": {"enabled": False, "module": None}},
+    "stale_after_days": {"semantic": 365, "rule": 365},
 }
 
 def root():
@@ -66,7 +75,7 @@ def load_config():
         with open(p, encoding="utf-8") as f: user = json.load(f)
         if not isinstance(user, dict): raise ValueError(f"{CONFIG_NAME} must hold a JSON object")
         for k, v in user.items():
-            if k == "files" and isinstance(v, dict): cfg["files"].update(v)
+            if k in ("files", "stale_after_days") and isinstance(v, dict): cfg[k].update(v)
             else: cfg[k] = v
     return cfg
 

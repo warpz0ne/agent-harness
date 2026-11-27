@@ -62,7 +62,61 @@ T3_CONTENT = re.compile(r"(?i)\b(diagnos\w*|prescri\w*|medication\w*|dosage|mg\b
 
 FACT_REQUIRED = {"id", "text", "date", "category", "memory_type", "kind", "status"}
 FACT_OPTIONAL = {"learned_by", "source", "subject_key", "provenance", "masked", "truncated_by_tool", "grants_authority",
-                 "tier", "entities", "note", "queries", "source_ref", "sub_type", "tombstone", "revoked"}
+                 "tier", "entities", "note", "queries", "source_ref", "sub_type", "tombstone", "revoked",
+                 # v0.3.0, all optional and additive (SCHEMA.md): valid time, supersession link, confidence and
+                 # freshness (the graph's vocabulary), and the episodic / semantic / rule class
+                 "valid_from", "valid_to", "observed_at", "superseded_by", "confidence", "review_by",
+                 "review_never_reason", "gap", "memory_class"}
+CONFIDENCE = g.CONFIDENCE                       # document | portal | owner-statement | derived | inferred
+MEMORY_CLASSES = {"episodic", "semantic", "rule"}
+
+def period_start(s):
+    """First day of a YYYY, YYYY-MM or YYYY-MM-DD period, as YYYY-MM-DD (valid time compares on this)."""
+    return (s + "-01-01")[:10] if len(s) == 4 else (s + "-01")[:10] if len(s) == 7 else s
+
+def holds_at(r, day):
+    """True when a record's valid time covers day (YYYY-MM-DD). valid_from is inclusive, valid_to exclusive (the first
+    period in which it no longer held); a partial date counts from the first day of its period. Absent bounds are open."""
+    vf, vt = r.get("valid_from"), r.get("valid_to")
+    if isinstance(vf, str) and g._is_partial_date(vf) and period_start(vf) > day: return False
+    if isinstance(vt, str) and g._is_partial_date(vt) and period_start(vt) <= day: return False
+    return True
+
+def validate_time_and_freshness(r, w):
+    """Errors for the optional v0.3.0 fields: valid time, supersession link, confidence, review_by, memory_class.
+    Shared with intake (candidates carry the same fields)."""
+    errs = []
+    for k in ("valid_from", "valid_to"):
+        if k in r and r[k] is not None and not g._is_partial_date(r[k]):
+            errs.append(f"{w}: {k} must be YYYY, YYYY-MM or YYYY-MM-DD (a real date) or null")
+    vf, vt = r.get("valid_from"), r.get("valid_to")
+    if g._is_partial_date(vf) and g._is_partial_date(vt) and period_start(vt) < period_start(vf):
+        errs.append(f"{w}: valid_to is earlier than valid_from")
+    if "observed_at" in r and not g._is_date(r["observed_at"]): errs.append(f"{w}: observed_at must be YYYY-MM-DD")
+    if "superseded_by" in r:
+        if not isinstance(r["superseded_by"], str) or not FACT_ID_RE.match(r["superseded_by"]):
+            errs.append(f"{w}: superseded_by must be a pm- id")
+        elif r["superseded_by"] == r.get("id"): errs.append(f"{w}: a record cannot supersede itself")
+        if r.get("status") not in ("superseded", "tombstoned", "revoked"):
+            errs.append(f"{w}: only a superseded record carries superseded_by")
+    if "confidence" in r and not g._in(r["confidence"], CONFIDENCE):
+        errs.append(f"{w}: confidence must be one of {sorted(CONFIDENCE)}")
+    if "review_by" in r:
+        rb = r["review_by"]
+        if rb is not None and not g._is_date(rb): errs.append(f"{w}: review_by must be YYYY-MM-DD or null")
+        if rb is None and not (isinstance(r.get("review_never_reason"), str) and r["review_never_reason"].strip()):
+            errs.append(f"{w}: review_by null needs review_never_reason")
+    if "review_never_reason" in r and not isinstance(r["review_never_reason"], str):
+        errs.append(f"{w}: review_never_reason must be a string")
+    gap = r.get("gap")
+    if r.get("confidence") == "inferred" and not gap:
+        errs.append(f"{w}: confidence 'inferred' needs a gap {{missing, who, where}} (rule 9)")
+    if "gap" in r and not (isinstance(gap, dict) and set(gap) == {"missing", "who", "where"}
+                           and all(isinstance(gap[k], str) and gap[k].strip() for k in gap)):
+        errs.append(f"{w}: gap must be {{missing, who, where}}, each a non-empty string")
+    if "memory_class" in r and not g._in(r["memory_class"], MEMORY_CLASSES):
+        errs.append(f"{w}: memory_class must be one of {sorted(MEMORY_CLASSES)}")
+    return errs
 
 
 def is_estate(text, note="", subject_key=None, category=None):
@@ -153,6 +207,7 @@ def validate_fact(r, incoming=False, where="record", scan=True):
     ents = r.get("entities", [])
     if not isinstance(ents, list) or not all(isinstance(x, str) and g.ID_RE.match(x) for x in ents):
         errs.append(f"{w}: entities must be a list of graph node ids")
+    errs += validate_time_and_freshness(r, w)
     content = content_strings(r)
     if incoming and is_estate(content, "", r.get("subject_key"), r.get("category")):
         errs.append(f"{w}: estate content is not taken from an import (rule 6); ask the owner")

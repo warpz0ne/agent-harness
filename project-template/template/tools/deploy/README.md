@@ -9,7 +9,7 @@ Rule: `rules/delivery.md` ("Production deploys go through guarded-deploy.sh").
 ```bash
 tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> [--sha <40-hex>] [--wait <minutes>] -- npx wrangler deploy
 tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> [--sha <40-hex>] [--wait <minutes>] [--yes-noninteractive] -- npx wrangler d1 migrations apply <database_name> --remote
-tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> --emergency-rollback <version> -- npx wrangler rollback <version>
+tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> --emergency-rollback <version> -- npx wrangler rollback <version> [--message TEXT] [--name WORKER] [--yes]
 ```
 
 `guarded-deploy.sh` only starts `guarded_deploy.py` with `python3 -I`. There is no override.
@@ -151,7 +151,7 @@ Workers built by wrangler; other tools need the guard extended first.
 | 74 | no `ci-ok` result yet (`--wait` retries) | no |
 | 75 | cannot verify (GitHub error, no token, cannot open the log, any unexpected error before `ALLOW`) (`--wait` retries). After `ALLOW` an unexpected error ends in a traceback (exit 1) with a `DEPLOY-EXIT` line, code 1 | no |
 | 76 | `--wait` ran out | no |
-| 77 | emergency rollback command not in the allowed form | no |
+| 77 | emergency rollback command not in the allowed form (only `--message`, `--name`, `--yes`/`-y`, each once; never `--config` or `--env`) | no |
 | 78 | cannot make a fresh, clean checkout of the commit | no |
 | 79 | `npm ci --ignore-scripts` failed, or installed no wrangler/vitest (a migration needs only wrangler) | no |
 | 80 | the dry-run build failed or wrote no `dist/index.js` | no |

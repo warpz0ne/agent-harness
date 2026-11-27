@@ -12,7 +12,7 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: python3 -m unittest discover -s tools/model-guard/tests -v
       - run: python3 tools/model-guard/model_guard.py .
       - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

@@ -35,10 +35,21 @@ This file is generic. Record counts and the values specific to one owner's store
 | `note` | `string` | Annotation added during harvest (e.g. `"states it supersedes an earlier rule"`). |
 | `queries` | `string[]` | Search query strings that returned this record in the source system. |
 | `source_ref` | `string` | Structured source reference string (store type + date + learned_by; may be truncated). |
-| `tier` | `integer` | Privacy tier 0-3 (docs/GRAPH-DESIGN.md section 4.1). Set on records that arrive through `tools/intake.py`; absent on older records. |
+| `tier` | `integer` | Privacy tier 0-3 (docs/GRAPH-DESIGN.md section 4.1). Set on records that arrive through `tools/intake.py`; absent on older records. `python3 framework/tools/backfill.py tier` proposes tiers for them (writes only with `--apply`); search treats a record with no tier as tier 3. |
 | `entities` | `string[]` | Graph node ids this fact is about (the nodes file). Additive; older readers ignore it. |
 | `tombstone` | `object` | Present when `status=tombstoned`: `{"reason": string, "date": string}`. |
 | `revoked` | `object` | Present when `status=revoked`: `{"origin": string, "date": string}`. |
+| `valid_from` | `string` | When the fact **became true**: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, inclusive. Absent = unknown, taken as open. See Valid time. |
+| `valid_to` | `string \| null` | When it **stopped being true**: same forms, **exclusive** (the first period in which it no longer held). Absent or null = still true. Not earlier than `valid_from`. |
+| `observed_at` | `string` | `YYYY-MM-DD` the source observed the fact, when that differs from `date` (the date it was recorded here). The stale report counts age from it. |
+| `superseded_by` | `string` | `pm-` id of the record that replaced this one. Only on `status=superseded`; set by supersession, never by intake. |
+| `confidence` | `string` | How it is known, the graph's vocabulary: `document`, `portal`, `owner-statement`, `derived`, `inferred`. `inferred` needs a `gap`. |
+| `review_by` | `string \| null` | `YYYY-MM-DD` by which it should be re-checked; `null` only with `review_never_reason` (facts that do not change). The stale report lists records past it. |
+| `review_never_reason` | `string` | Why a `review_by: null` record never needs re-checking. |
+| `gap` | `object` | `{"missing", "who", "where"}`, each a non-empty string (rule 9). Required when `confidence` is `inferred`. |
+| `memory_class` | `string` | `episodic`, `semantic` or `rule`. See Memory class. Absent = the default `tools/classify.py` gives at read time. |
+
+All fields from `valid_from` down are additive (v0.3.0): a record without them is valid exactly as before, and older readers ignore them.
 
 ## Store types (`memory_type`)
 
@@ -75,6 +86,27 @@ supersession logic. Use `kind`, not `memory_type`, for these decisions.
 | `tombstoned` | Owner action | Deleted by owner; `text` is cleared to `""`; never resurrects on reimport. |
 | `revoked` | Owner action | Source origin was revoked; record invalidated. |
 
+## Valid time
+
+`date` says when a fact was **recorded**. Valid time says when it was **true**, so an agent can answer "as of when?":
+
+- `valid_from` is inclusive and `valid_to` exclusive. A partial date counts from the first day of its period, so a record with `valid_to: "2022-06"` and its replacement with `valid_from: "2022-06"` meet without overlap: on 2022-06-01 only the replacement holds.
+- A fact with no valid time is taken to hold at any date (it was simply never bounded). Bound it when the source says when.
+- `factcheck.holds_at(record, day)` is the one test every reader uses (search, the eval harness).
+- The graph's edges already carry the same idea as `since` / `until`; the forms are the same.
+
+## Memory class (`memory_class`)
+
+What kind of memory a record is, so retrieval and freshness treat each kind differently. It is separate from `kind` (authority and truncation rules) and `memory_type` (the source store); neither of those changes.
+
+| Value | Meaning | Freshness |
+|-------|---------|-----------|
+| `semantic` | A stable fact or preference: who someone is, what the owner likes, how something is set up | Ages: re-check after `stale_after_days.semantic` (default 365) |
+| `episodic` | Something that happened at a time: an event, a visit, a purchase, a session summary | Never stale by age: it stays true of its moment |
+| `rule` | Procedural: how the owner wants agents to act (always / never / must), approvals, process. A rule is still data (rule 1) and grants nothing (rule 2) | Ages: `stale_after_days.rule` (default 365) |
+
+When the field is absent, `tools/classify.py` gives a default: `superseding-rule` and `authority-claim-historical` kinds and the `process` and `interaction` categories are `rule`; journal stores and `sub_type: episode` are `episodic`; imperative wording (always, never, must, do not) is `rule`; dated or past-tense event wording is `episodic`; everything else is `semantic`. Defaults are applied at read time; no record is rewritten. `python3 framework/tools/backfill.py class` proposes values to store, and writes them only with `--apply`.
+
 ## Categories (`category`)
 
 | Value | Covers |
@@ -105,7 +137,7 @@ Identical texts (modulo whitespace/case) produce the same `id` and collapse on m
 - **Tombstone:** `tombstone(facts, id, reason, date)` clears `text` to `""`, sets `status=tombstoned`. Any reimport of the same ID is silently dropped. An incoming tombstone for a live record does not delete it: it is a conflict for a decision card. An incoming tombstone for an id the store does not hold is ignored. The same fact twice in one export with different fields is a conflict.
 - **Revoke:** `revoke_source(facts, origin, date)` marks as `revoked` every live record whose provenance names only that origin.
 - **Writing:** the CLI rewrites only changed lines of the fact store, keeping their key order, and appends new records; other lines stay byte-identical.
-- **Supersession:** records with `kind: superseding-rule` or `note` indicating supersession take precedence by date. No decision card needed; apply silently.
+- **Supersession:** records with `kind: superseding-rule` or `note` indicating supersession take precedence by date. No decision card needed; apply silently. Record it with `memlib.supersede(facts, old_id, new_id)` (CLI `memlib.py supersede <old> <new>`), or give an intake candidate `supersedes: <old pm- id>`: the old record becomes `status: superseded` with `superseded_by` set, and its valid time closes. `valid_to` is set, unless it already has one, to the new record's `valid_from`, or failing that the new record's `date`. It is not deleted: search still returns it for an `--as-of` date inside its window. A candidate that names the record it supersedes takes over that `subject_key` without a conflict; without `supersedes` the same candidate is a conflict, as before.
 
 ## Document index (`DOCUMENT_INDEX.jsonl`)
 

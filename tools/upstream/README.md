@@ -1,7 +1,8 @@
 # tools/upstream: consume this kit by tag
 
 For a repo that keeps files from a personal-agent-harness release next to its own private files (the overlay).
-Copy this directory into your repo at `tools/upstream/`. It is overlay: an update never replaces it.
+Copy this directory into your repo at `tools/upstream/`. It is overlay: an update never replaces it (only
+`tools/upstream/tests/`, shipped by the project-template kind, is upstream-owned).
 
 | File | What it does |
 |---|---|
@@ -24,13 +25,30 @@ Kinds (the upstream-owned files, at these paths in your repo):
 
 ```json
 {
-  "repo": "warpz0ne/personal-agent-harness", "tag": "v0.2.0", "commit": "<40-char sha>",
+  "repo": "warpz0ne/personal-agent-harness", "tag": "v0.3.0", "commit": "<40-char sha>",
   "manifest_sha256": "<sha256 of the release's UPSTREAM-MANIFEST.json>",
   "kind": "personal-memory", "mechanism": "vendor", "paths": ["framework/..."],
   "exceptions": [{"path": "framework/tools/x.py", "sha256": "<sha256 of your fixed file>",
                   "expires": "2026-12-04T00:00:00Z", "reason": "emergency fix; upstream within 7 days"}]
 }
 ```
+
+`"overlay"` (optional, edit by hand or pass `update.sh ... --overlay PATH`): release paths that are yours instead,
+for example a product's own `AGENTS.md`, `CLAUDE.md` or `docs/STATUS.md`, or a harness repo's own `AGENTS.base.md`
+and `README.md`. An update never writes or removes them, the drift check skips them, and they need no exception.
+A path is either in `paths` or in `overlay`, never both: to take one over, move it from `paths` to `overlay`.
+You no longer receive upstream changes to an overlay path, so read the release notes for it.
+
+```json
+  "overlay": ["AGENTS.md", "CLAUDE.md", "docs/STATUS.md"]
+```
+
+Tests: the project-template kind ships `tools/upstream/tests/test_upstream.py` (pytest; upstream-owned), which
+tests your copy of these tools. Every write goes through a journal that walks each path with `O_NOFOLLOW`, so an
+update never writes, removes or restores through a symbolic link.
+
+Overlay files named `*.local.*` (for example `AGENTS.local.md`, `README.local.md`) are yours: a release never ships
+one (the manifest build refuses it), so an update never replaces or collides with them.
 
 An exception covers exactly one file with exactly those bytes until `expires` (UTC). Updates keep it while the
 release still differs from your fix and drop it once the release carries the same bytes. The drift check fails as
@@ -41,5 +59,5 @@ CI: call the reusable workflow, or run `python3 tools/upstream/drift_check.py --
 ```yaml
 jobs:
   upstream-drift:
-    uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.2.0
+    uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.3.0
 ```

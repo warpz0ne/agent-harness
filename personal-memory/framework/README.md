@@ -14,12 +14,23 @@ This directory is the **framework**: tools, tests, schema, design docs, checklis
 | [HARNESS_CONTRACT.md](HARNESS_CONTRACT.md) | Paths, commands and invariants for a harness that integrates the repository |
 | [docs/GRAPH-DESIGN.md](docs/GRAPH-DESIGN.md) | Graph, decision and freshness design |
 | [docs/EXTRACTION-SPEC.md](docs/EXTRACTION-SPEC.md) | How an agent turns a source (mail, drive, calendar) into candidate records |
+| [docs/SEARCH.md](docs/SEARCH.md) | Searching the fact store: the derived FTS5 index, valid time, tiers, the optional local-embeddings hook |
+| [docs/MEMEVAL.md](docs/MEMEVAL.md) | The memory eval harness: private question set, categories, metrics, CI |
+| [docs/SENSITIVE-CATEGORIES.md](docs/SENSITIVE-CATEGORIES.md) | The sensitive-category policy table and its framework floors |
 | [checklists/PRIVACY-REVIEW.md](checklists/PRIVACY-REVIEW.md) | The reviewer's checklist for every pull request |
 | [adapters/](adapters/) | Thin per-provider loading notes |
 | `templates/memory.config.example.json` | A starting config |
+| `templates/eval/` | Ten synthetic eval questions and the invented fact store they are written against |
+| `templates/workflows/` | Job templates for the private repository: the memory eval and the weekly stale report |
 | `templates/data/` | A synthetic data directory: one invented record per JSONL file and a skeleton per Markdown file, in the layout the tools expect. Valid under every check (`tests/test_templates.py`) |
 | `tools/config.py` | Finds `memory.config.json`, resolves every data path. The only place paths come from |
-| `tools/memlib.py` | Merge, tombstone, revoke (library and CLI) |
+| `tools/memlib.py` | Merge, tombstone, revoke, supersede (library and CLI) |
+| `tools/search.py` | Search the fact store through a derived, uncommitted SQLite FTS5 index; honours valid time, supersession and tier ceilings |
+| `tools/memeval.py` | Score recall on a private question set: recall, stale-answer rate, leaks |
+| `tools/classify.py`, `tools/backfill.py` | Default memory class and tier for a record; propose them for records lacking them (writes only with `--apply`) |
+| `tools/stale_report.py` | Weekly stale-memory report (`reports/STALE.md` in the data directory): ids and counts only |
+| `tools/safefs.py` | No-follow, descriptor-based (openat-style) reads and writes for derived outputs, confined to the repository |
+| `tools/sensitive_policy.py` | Validate the owner's sensitive-category policy table |
 | `tools/graphlib.py` | Validate and query nodes, edges, deadlines, decisions; the forbidden-identifier scan |
 | `tools/intake.py` | Validate and apply candidate facts |
 | `tools/takeout.py` | Sort another assistant's memory takeout against the store (covered, partial, new) before an owner interview |
@@ -43,6 +54,8 @@ This directory is the **framework**: tools, tests, schema, design docs, checklis
 ```bash
 python3 -m unittest discover -s framework/tests     # unit tests, data checks, framework guard
 python3 framework/tools/graphlib.py check           # graph and deadlines
+python3 framework/tools/sensitive_policy.py check   # the sensitive-category policy, once you have one
+python3 framework/tools/memeval.py                  # recall eval, once you have a question set
 python3 framework/tools/update_manifest.py && sha256sum -c MANIFEST.sha256
 ```
 
@@ -63,6 +76,8 @@ python3 framework/tools/export_framework.py /path/to/empty-dir     # add --with-
 Before copying anything it checks two things and exits 2 if either fails: a data layer must be configured (without one the token scan has nothing to look for; pass `--allow-no-data` to export anyway, for example from a standalone checkout), and the files to copy are the ones git tracks under this directory (`git ls-files framework`), none of which may be a symbolic link or sit under one.
 
 What it does and guarantees: it copies those tracked files alone (their paths relative to this directory at the top level of the target; no untracked file, no data directory, no root files, no version-control metadata; a tracked file is copied as it is in the working tree, so commit or discard local edits first), writes a minimal `memory.config.json` there pointing at an empty data directory, scans every copied file name and line for the source repository's private tokens (names, full dates and amounts built from the data layer by `tools/privacy_tokens.py`, plus the `graphlib.scan_forbidden` shapes outside `tests/`), and runs the copied test suite from the target. It exits non-zero, with file:line for every hit, if anything fails. Run it from the combined repository: the scan needs the data layer.
+
+What it does not prove: the scan is a net, not a proof. It catches the tokens and shapes it knows about, nothing else, so a person (or an independent reviewer) still reads the export against `checklists/PRIVACY-REVIEW.md` before it is shared.
 
 What it does not do: it exports no history. Publish a fresh repository from the exported directory (`git init` there, one commit). Never publish your private repository's history (no `git subtree split`, no fork): commits made before a file was cleaned can still carry personal data.
 

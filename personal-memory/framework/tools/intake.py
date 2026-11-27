@@ -14,6 +14,15 @@ Candidate record (one JSON object per line in intake/candidates-*.jsonl, kept on
   learned_by   the extracting session or agent label
   kind         optional; default reported-fact. An owner approval is authority-claim-historical.
   entities     optional list of graph node ids
+  (v0.3.0, all optional; SCHEMA.md)
+  valid_from / valid_to   when the fact was true: YYYY, YYYY-MM or YYYY-MM-DD; valid_to exclusive
+  observed_at  YYYY-MM-DD the source observed it (when it differs from date)
+  confidence   document | portal | owner-statement | derived | inferred (inferred needs gap)
+  review_by    YYYY-MM-DD, or null with review_never_reason
+  gap          {missing, who, where}
+  memory_class episodic | semantic | rule (absent: tools/classify.py decides at read time)
+  supersedes   pm- id of the stored record this one replaces; apply closes that record (status superseded,
+               valid_to set) instead of raising a conflict
 
 CLI (run from the repository root; in a standalone framework checkout drop the "framework/" prefix):
   python3 framework/tools/intake.py check  <candidates.jsonl>            validate only; exit 1 on any error
@@ -32,6 +41,9 @@ CATEGORIES, KINDS, KEY_RE, ORIGIN_RE = fc.CATEGORIES, fc.CANDIDATE_KINDS, fc.KEY
 BAD_CHARS, FIELD_BREAKS, ESTATE_WORDS, ESTATE_KEY_SEGMENTS, T3_CONTENT = (
     fc.BAD_CHARS, fc.FIELD_BREAKS, fc.ESTATE_WORDS, fc.ESTATE_KEY_SEGMENTS, fc.T3_CONTENT)
 NODE_ID_RE = g.ID_RE
+# optional v0.3.0 fields a candidate may carry; copied to the fact unchanged (superseded_by is set by supersession only)
+TIME_FIELDS = {"valid_from", "valid_to", "observed_at", "confidence", "review_by", "review_never_reason", "gap",
+               "memory_class"}
 
 def validate_candidates(cands, today=None):
     """Return a list of error strings; empty means every candidate may be merged."""
@@ -60,8 +72,11 @@ def validate_candidates(cands, today=None):
         if not isinstance(ents, list) or not all(isinstance(x, str) and NODE_ID_RE.match(x) for x in ents):
             errs.append(f"{w}: entities must be a list of graph node ids")
         if "note" in c and not isinstance(c["note"], str): errs.append(f"{w}: note must be a string")
+        errs += fc.validate_time_and_freshness({k: v for k, v in c.items() if k != "id"}, w)
+        if "supersedes" in c and (not isinstance(c["supersedes"], str) or not fc.FACT_ID_RE.match(c["supersedes"])):
+            errs.append(f"{w}: supersedes must be a pm- id")
         extra = set(c) - {"text", "date", "category", "subject_key", "src", "tier", "learned_by", "kind", "entities",
-                          "note", "masked", "grants_authority"}
+                          "note", "masked", "grants_authority"} - TIME_FIELDS - {"supersedes"}
         if extra: errs.append(f"{w}: unknown fields {sorted(extra)}")
         if fc.is_estate(text, str(c.get("note", "")), c.get("subject_key"), c.get("category")):
             errs.append(f"{w}: estate content is not taken from intake (rule 6); ask the owner")
@@ -90,6 +105,8 @@ def to_fact(c):
          "truncated_by_tool": False, "grants_authority": False, "source": c["src"], "tier": c["tier"]}
     if c.get("entities"): r["entities"] = list(c["entities"])
     if c.get("note"): r["note"] = c["note"]
+    for k in sorted(TIME_FIELDS):
+        if k in c: r[k] = c[k]
     return r
 
 def apply(cands, origin, facts_path=None, conflicts_md=None, today=None):
@@ -106,7 +123,8 @@ def apply(cands, origin, facts_path=None, conflicts_md=None, today=None):
     def record(conflicts):
         if conflicts_md:
             m.append_conflicts_md(conflicts, conflicts_md, origin, today or __import__("datetime").date.today().isoformat())
-    return m.merge_file(facts_path, [to_fact(c) for c in cands], origin, on_conflicts=record)
+    sup = {m.fid(c["text"]): c["supersedes"] for c in cands if c.get("supersedes")}
+    return m.merge_file(facts_path, [to_fact(c) for c in cands], origin, on_conflicts=record, supersedes=sup)
 
 def main(argv):
     if len(argv) < 3 or argv[1] not in ("check", "apply"): print(__doc__); return 2

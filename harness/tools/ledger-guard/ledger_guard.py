@@ -2,8 +2,10 @@
 """ledger-guard: WARN-ONLY integrity check of the approvals ledger (JSONL). Never blocks, never writes the ledger.
 
 usage: ledger_guard.py check [--ledger PATH] [--state PATH]
-  ledger: $LEDGER_GUARD_LEDGER or ~/.harness/approvals/ledger.jsonl
-  state:  $LEDGER_GUARD_STATE  or ~/.harness/ledger-guard/state.json
+  ledger: --ledger, else $LEDGER_GUARD_LEDGER, else "ledger" in the harness config, else ~/.harness/approvals/ledger.jsonl
+  state:  --state,  else $LEDGER_GUARD_STATE,  else "ledger_guard_state" in the config, else ~/.harness/ledger-guard/state.json
+  harness config: $HARNESS_CONFIG, else ~/.harness/config.json if it exists; a JSON object (other keys ignored; a
+  malformed file is ignored with one warning).
 The ledger is append-only (status changes are appended kind:"status" events). First run seeds a baseline silently
 (one line printed). Later runs warn once on stderr when lines disappeared, any previously seen line changed (hash of
 its raw bytes incl. CRLF/LF; an unterminated last line gaining exactly one "\n" is fine), or a new grant line reuses a card name of an earlier one (status events, proxy_grant and record lines
@@ -75,10 +77,23 @@ def check(ledger, state_path):
         if c is not None and cards[c] < i and c not in known: w.append(f"line {i + 1} reuses card {name(c)}")
     for m in w: print("ledger-guard WARN: " + m, file=sys.stderr)
     save(state_path, {"count": len(lines), "hashes": hashes, "cards": cards, "known_dups": sorted(known), "tail_ok": tail})
+def config():
+    path = os.environ.get("HARNESS_CONFIG") or os.path.expanduser("~/.harness/config.json")
+    try:
+        with open(path) as fh: c = json.load(fh)
+        if not isinstance(c, dict): raise ValueError
+        return c
+    except FileNotFoundError: return {}
+    except (OSError, ValueError):
+        print("ledger-guard WARN: harness config ignored (not a readable JSON object)", file=sys.stderr); return {}
+def setting(env, key, default, cfg):
+    v = os.environ.get(env) or cfg.get(key)
+    return os.path.expanduser(v if isinstance(v, str) and v else default)
 def main(argv=None):
+    cfg = config()
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0]); p.add_argument("cmd", choices=["check"])
-    p.add_argument("--ledger", default=os.environ.get("LEDGER_GUARD_LEDGER", os.path.expanduser("~/.harness/approvals/ledger.jsonl")))
-    p.add_argument("--state", default=os.environ.get("LEDGER_GUARD_STATE", os.path.expanduser("~/.harness/ledger-guard/state.json")))
+    p.add_argument("--ledger", default=setting("LEDGER_GUARD_LEDGER", "ledger", "~/.harness/approvals/ledger.jsonl", cfg))
+    p.add_argument("--state", default=setting("LEDGER_GUARD_STATE", "ledger_guard_state", "~/.harness/ledger-guard/state.json", cfg))
     try: a = p.parse_args(argv)
     except SystemExit: return 0
     try: check(a.ledger, a.state)

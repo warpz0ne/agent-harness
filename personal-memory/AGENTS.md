@@ -10,7 +10,7 @@ This repository is one person's private memory: a generic **framework** (`framew
 | 2 | `data/PROFILE.md` | Always |
 | 3 | `data/PROCESSES.md` | Always |
 | 4 | `data/CONFLICTS.md` | Before acting on anything uncertain |
-| 5 | `data/FACTS.jsonl` | Only for granular fact lookups |
+| 5 | `data/FACTS.jsonl` | Only for granular fact lookups, through `python3 framework/tools/search.py query "..." [--as-of DATE] [--max-tier N]` rather than reading the file whole |
 | 6 | `data/FAMILY.md` | Only for tasks that need family or household data |
 | 7 | `data/HEALTH_INDEX.md` | Only for health, insurance or benefits tasks |
 | 8 | `data/graph/`, `data/DEADLINES.jsonl` | Only for entity, relationship or deadline lookups |

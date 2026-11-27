@@ -12,6 +12,7 @@ Fails (exit 1, one line per problem) when:
     not the pinned tag or its _src_path is not the pinned upstream (needs network);
   - any tracked .rej/.orig file, or conflict markers in an upstream-owned file;
   - an exception has expired (UTC), its file is missing, or the file differs from the sha256 it covers.
+Paths listed in the pin's optional "overlay" are the consumer's own and are never checked.
 --verify-remote also fetches the tag and checks it still resolves to the pinned commit and manifest digest.
 Copy this file with upstream.py into tools/upstream/ of your repo (overlay); the reusable workflow
 .github/workflows/upstream-drift.yml in personal-agent-harness runs it.
@@ -25,6 +26,8 @@ import upstream as up
 def check_vendor(repo, pin, manifest, active):
     errs = []
     files, _ = up.kind_files(manifest, pin["kind"])
+    overlay = up.overlay_of(pin)
+    files = {k: v for k, v in files.items() if k not in overlay}      # overlay paths are the consumer's
     if sorted(files) != sorted(pin["paths"]):
         errs.append(f"{up.PIN_NAME}: paths differ from the {pin['tag']} manifest (run update.sh again)")
     for rel, sha in sorted(files.items()):
@@ -71,6 +74,8 @@ def check_copier(repo, pin, active):
             render, rendered = up.copier_render(os.path.join(t, "git"), pin["tag"], ap, answers, t)
         except up.UpstreamError as e:
             return errs + [f"copier recopy failed: {e}"]
+        overlay = up.overlay_of(pin)
+        rendered = [p for p in rendered if p not in overlay]                # overlay paths are the consumer's
         if sorted(rendered) != sorted(pin["paths"]):
             errs.append(f"{up.PIN_NAME}: paths differ from what {pin['tag']} renders (run update.sh again)")
         dst = os.path.join(t, "copy")

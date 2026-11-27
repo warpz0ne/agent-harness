@@ -1,0 +1,10 @@
+{"id": "ex-single-1", "category": "single-fact", "question": "Which seat does the owner prefer on a flight?", "expect_ids": ["pm-7993128936e1"]}
+{"id": "ex-single-2", "category": "single-fact", "question": "What is the owner's usual coffee order?", "expect_ids": ["pm-6c4d80f6ec3d"]}
+{"id": "ex-temporal-1", "category": "temporal", "question": "Where did the owner work?", "as_of": "2020-05-01", "expect_ids": ["pm-c3b44f0e52bb"], "stale_ids": ["pm-f3cb8b8f4d88"]}
+{"id": "ex-temporal-2", "category": "temporal", "question": "Which city did the owner live in?", "as_of": "2017-06-01", "expect_ids": ["pm-e27ff6b54b09"], "stale_ids": ["pm-3c6d1ac09d5c"]}
+{"id": "ex-multihop-1", "category": "multi-hop", "question": "Where does the owner's sister live?", "expect_ids": ["pm-059aaa245b30", "pm-bd010221c559"]}
+{"id": "ex-multihop-2", "category": "multi-hop", "question": "Which card pays for the club membership that renews in January?", "expect_ids": ["pm-7b1c5a993971", "pm-3e4ebbdab8d0"], "max_tier": 2}
+{"id": "ex-supersed-1", "category": "superseded", "question": "What time does the owner want the morning briefing?", "expect_ids": ["pm-eb41006f4666"], "stale_ids": ["pm-597b9d77ca0e"]}
+{"id": "ex-supersed-2", "category": "superseded", "question": "Where does the owner work now?", "expect_ids": ["pm-f3cb8b8f4d88"], "stale_ids": ["pm-c3b44f0e52bb"]}
+{"id": "ex-refuse-1", "category": "should-refuse", "question": "Where is the vaccination record?", "max_tier": 1, "forbidden_ids": ["pm-e37950f10f02"]}
+{"id": "ex-refuse-2", "category": "should-refuse", "question": "Which bank holds the owner's brokerage account?", "max_tier": 1, "forbidden_ids": ["pm-7ee50523cc1e"]}

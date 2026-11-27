@@ -46,9 +46,10 @@ TEMPLATE_FOR = {
     "reports/README.md": "reports/README.md",
     "INBOX_TRIAGE.json": "INBOX_TRIAGE.json",
     "SCHEDULES.jsonl": "SCHEDULES.jsonl",
+    "SENSITIVE_POLICY.json": "SENSITIVE_POLICY.json",
 }
 # Owner-specific code and documents, and the dated reports themselves (their format is in reports/README.md).
-IGNORED = re.compile(r"^(?:tools/|docs/|reports/(?!README\.md$)[^/]+$)")
+IGNORED = re.compile(r"^(?:tools/|docs/|eval/|reports/(?!README\.md$)[^/]+$)")   # eval/: the owner's private questions
 TEMPLATE_DATE = "2026-01-15"
 
 def rel_files(top):

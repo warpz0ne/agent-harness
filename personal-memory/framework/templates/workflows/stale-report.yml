@@ -1,0 +1,21 @@
+# Weekly stale-memory report template for your PRIVATE memory repository. Copy into .github/workflows/.
+# Writes the report (ids and counts only) to the job summary. It does not push: the owner's weekly orchestrator job
+# (or a person) runs `python3 framework/tools/stale_report.py` and commits reports/STALE.md through a pull request.
+name: stale-report
+on:
+  schedule:
+    - cron: "0 12 * * 1"   # Mondays 12:00 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stale:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Pin to a full commit SHA when you copy this (the repository's own ci.yml shows the form).
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stale report (ids and counts only) into the job summary
+        run: python3 framework/tools/stale_report.py --stdout >> "$GITHUB_STEP_SUMMARY"

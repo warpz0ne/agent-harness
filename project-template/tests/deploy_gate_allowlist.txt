@@ -5,7 +5,7 @@
 
 .github/workflows/model-guard.yml | push:
 .github/workflows/model-guard.yml | workflow_dispatch:
-.github/workflows/model-guard.yml | - uses: actions/checkout@v4
+.github/workflows/model-guard.yml | - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 .github/workflows/model-guard.yml | - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
 AGENTS.md.jinja | Never send them directly to the owner.
 AGENTS.md.jinja | That agent relays up the chain until it reaches {{ owner_contact | default("Hub") }}. - Masked secret boxes are the ONLY in-chat exception.
@@ -90,7 +90,7 @@ tools/deploy/README.md | # guarded-deploy Runs a production Worker deploy only w
 tools/deploy/README.md | Traffic moves only after the uploaded version is shown to be that bundle.
 tools/deploy/README.md | Production D1 migrations go through the same gate (see "Migrations" below).
 tools/deploy/README.md | Rule: `rules/delivery.md` ("Production deploys go through guarded-deploy.sh").
-tools/deploy/README.md | ```bash tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> [--sha <40-hex>] [--wait <minutes>] -- npx wrangler deploy tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> [--sha <40-hex>] [--wait <minutes>] [--yes-noninteractive] -- npx wrangler d1 migrations apply <database_name> --remote tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> --emergency-rollback <version> -- npx wrangler rollback <version> ``` `guarded-deploy.sh` only starts `guarded_deploy.py` with `python3 -I`.
+tools/deploy/README.md | ```bash tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> [--sha <40-hex>] [--wait <minutes>] -- npx wrangler deploy tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> [--sha <40-hex>] [--wait <minutes>] [--yes-noninteractive] -- npx wrangler d1 migrations apply <database_name> --remote tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> --emergency-rollback <version> -- npx wrangler rollback <version> [--message TEXT] [--name WORKER] [--yes] ``` `guarded-deploy.sh` only starts `guarded_deploy.py` with `python3 -I`.
 tools/deploy/README.md | There is no override. ## Checks, in order 1.
 tools/deploy/README.md | **Workdir** (70): a git checkout with no submodules, no modified, staged, untracked or hidden files, no filter driver (`filter.*`) in its git config, and `origin` (fetch and push) the plain `github.com/<owner>/<repo>` URL. 2.
 tools/deploy/README.md | **CI** (72-74): the latest `ci-ok` run from GitHub Actions at that commit concluded `success`. 4.
@@ -140,7 +140,7 @@ tools/deploy/README.md | **Limits.** `wrangler versions upload` refuses a Worker
 tools/deploy/README.md | The very first deploy of a Worker that does not exist yet was not checked; use this guard on Workers that already exist.
 tools/deploy/README.md | The guard is for Node Workers built by wrangler; other tools need the guard extended first. ## Exit codes | Code | Meaning | Traffic moved? | |---|---|---| | 0 | deploy: new version at 100%, triggers applied; uploaded bundle = scanned bundle.
 tools/deploy/README.md | Migration: `wrangler d1 migrations apply` exited 0 | deploy: yes; migration: no (schema may have changed) | | 64 | usage error | no | | 70 | workdir not clean, not a checkout, owned by another user (git's "dubious ownership": run the guard as the owner), has submodules, its git config defines a filter driver, or `origin` is not the plain GitHub URL | no | | 71 | HEAD is not `main`'s tip / the `--sha`, `--sha` not on `main`, or HEAD moved during the checks | no | | 72 | the latest `ci-ok` is not `success` | no | | 73 | `ci-ok` queued or running (`--wait` retries) | no | | 74 | no `ci-ok` result yet (`--wait` retries) | no | | 75 | cannot verify (GitHub error, no token, cannot open the log, any unexpected error before `ALLOW`) (`--wait` retries).
-tools/deploy/README.md | After `ALLOW` an unexpected error ends in a traceback (exit 1) with a `DEPLOY-EXIT` line, code 1 | no | | 76 | `--wait` ran out | no | | 77 | emergency rollback command not in the allowed form | no | | 78 | cannot make a fresh, clean checkout of the commit | no | | 79 | `npm ci --ignore-scripts` failed, or installed no wrangler/vitest (a migration needs only wrangler) | no | | 80 | the dry-run build failed or wrote no `dist/index.js` | no | | 81 | the bundle scan failed or is missing from the commit | no | | 82 | the build changed a tracked file, left untracked / unexpected ignored files, or left `.wrangler/deploy/` | no | | 83 | the command is neither plain `[npx [--yes]] wrangler deploy` nor a `[npx [--yes]] wrangler d1 ...` command | no | | 84 | **uploaded but not promoted**: the uploaded bundle differs from the scanned digest or from the moved-aside copy (`dist-scanned/`), one of them could not be read, or no version id was reported | no (an idle version exists) | | 85 | `wrangler versions upload` failed or timed out | no (an idle version may exist) | | 86 | `wrangler versions deploy` failed: check `wrangler deployments list` | unknown | | 87 | the new version serves 100%, but `wrangler triggers deploy` failed: run the guard again | yes (old triggers) | | 88 | `CLOUDFLARE_ENV` is set: unset it | no | | 89 | a `d1` command other than exactly `[npx [--yes]] wrangler d1 migrations apply <database_name> --remote` | no | | 90 | migration: the database is not the one D1 `database_name` in the commit's `wrangler.jsonc`, or that config cannot be read | no | | 91 | migration: the install changed a tracked file or left untracked / other ignored files than `node_modules/`, or there is a `.wrangler/deploy/` | no | | 92 | migration: `wrangler d1 migrations apply` failed: check `wrangler d1 migrations list <database_name> --remote` (wrangler rolls back the failing migration; earlier ones stay applied) | no (schema may have changed) | | 93 | nothing uploaded: the scanned `dist/` could not be moved aside (or `dist-scanned/` already existed), the moved copy no longer matches the scanned digest, or the upload's `--outdir` (`dist/`) still exists; the log says which | no | | 94 | migration: `migrations_dir` is absolute, has a `..` part, is empty, resolves outside the fresh checkout (or an entry in it does), or `migrations_pattern` is set | no | | 95 | migration: stdin or stdout is not a terminal, or the guard is not the terminal's foreground job, so wrangler would apply without asking; add `--yes-noninteractive` to apply without a question | no | | 96 | git is older than 2.32 (it would read the user's git config), or `git --version` failed | no | | 130 | migration: the guard was interrupted (SIGTERM, SIGHUP, SIGINT to the guard); wrangler's group was stopped and waited for, and its exit code is in `DEPLOY-EXIT`.
+tools/deploy/README.md | After `ALLOW` an unexpected error ends in a traceback (exit 1) with a `DEPLOY-EXIT` line, code 1 | no | | 76 | `--wait` ran out | no | | 77 | emergency rollback command not in the allowed form (only `--message`, `--name`, `--yes`/`-y`, each once; never `--config` or `--env`) | no | | 78 | cannot make a fresh, clean checkout of the commit | no | | 79 | `npm ci --ignore-scripts` failed, or installed no wrangler/vitest (a migration needs only wrangler) | no | | 80 | the dry-run build failed or wrote no `dist/index.js` | no | | 81 | the bundle scan failed or is missing from the commit | no | | 82 | the build changed a tracked file, left untracked / unexpected ignored files, or left `.wrangler/deploy/` | no | | 83 | the command is neither plain `[npx [--yes]] wrangler deploy` nor a `[npx [--yes]] wrangler d1 ...` command | no | | 84 | **uploaded but not promoted**: the uploaded bundle differs from the scanned digest or from the moved-aside copy (`dist-scanned/`), one of them could not be read, or no version id was reported | no (an idle version exists) | | 85 | `wrangler versions upload` failed or timed out | no (an idle version may exist) | | 86 | `wrangler versions deploy` failed: check `wrangler deployments list` | unknown | | 87 | the new version serves 100%, but `wrangler triggers deploy` failed: run the guard again | yes (old triggers) | | 88 | `CLOUDFLARE_ENV` is set: unset it | no | | 89 | a `d1` command other than exactly `[npx [--yes]] wrangler d1 migrations apply <database_name> --remote` | no | | 90 | migration: the database is not the one D1 `database_name` in the commit's `wrangler.jsonc`, or that config cannot be read | no | | 91 | migration: the install changed a tracked file or left untracked / other ignored files than `node_modules/`, or there is a `.wrangler/deploy/` | no | | 92 | migration: `wrangler d1 migrations apply` failed: check `wrangler d1 migrations list <database_name> --remote` (wrangler rolls back the failing migration; earlier ones stay applied) | no (schema may have changed) | | 93 | nothing uploaded: the scanned `dist/` could not be moved aside (or `dist-scanned/` already existed), the moved copy no longer matches the scanned digest, or the upload's `--outdir` (`dist/`) still exists; the log says which | no | | 94 | migration: `migrations_dir` is absolute, has a `..` part, is empty, resolves outside the fresh checkout (or an entry in it does), or `migrations_pattern` is set | no | | 95 | migration: stdin or stdout is not a terminal, or the guard is not the terminal's foreground job, so wrangler would apply without asking; add `--yes-noninteractive` to apply without a question | no | | 96 | git is older than 2.32 (it would read the user's git config), or `git --version` failed | no | | 130 | migration: the guard was interrupted (SIGTERM, SIGHUP, SIGINT to the guard); wrangler's group was stopped and waited for, and its exit code is in `DEPLOY-EXIT`.
 tools/deploy/README.md | For a deploy, 130 appears only in the `DEPLOY-EXIT` line (the process ends with a traceback) | no (schema may have changed) | wrangler's own exit code is never returned as the guard's code; it is in the `DEPLOY-EXIT` detail (`wrangler versions upload exit N`, `wrangler d1 migrations apply exit N`, ...).
 tools/deploy/README.md | The rollback path still returns `wrangler rollback`'s own code.
 tools/deploy/README.md | Every decision is one TSV line in `$GUARD_LOG` (default `/workspace/deploy-guard.log`): `ALLOW` (with the scanned bundle's sha256), `REFUSE`, `EMERGENCY-ROLLBACK`, `BUNDLE-MISMATCH`, and one closing `DEPLOY-EXIT` per deploy or migration (guard code; version id, uploaded sha256 or wrangler's exit code).
@@ -202,9 +202,14 @@ tools/deploy/guarded_deploy.py | return verify(check_all, o, api, token)
 tools/deploy/guarded_deploy.py | print(f"guarded-deploy: waiting ({e.code}): {e.reason}", file=sys.stderr)
 tools/deploy/guarded_deploy.py | def wrangler_at(cmd): # how many words name wrangler at the start of cmd ([npx [--yes]] wrangler), or 0
 tools/deploy/guarded_deploy.py | return next((len(p) for p in WRANGLER if cmd[:len(p)] == p), 0)
-tools/deploy/guarded_deploy.py | def check_rollback(o): # only [npx [--yes]] wrangler rollback <version> [--flag [value] | --flag=value ...]
+tools/deploy/guarded_deploy.py | # The only flags an emergency rollback may carry, each at most once. Anything else (--config, --env, --cwd, ...) could
+tools/deploy/guarded_deploy.py | # point wrangler at another config or environment than the checked one and is refused (77).
+tools/deploy/guarded_deploy.py | "--name": re.compile(r"[a-z0-9][a-z0-9-]{0,62}")} # a plain Worker name, never a flag
+tools/deploy/guarded_deploy.py | def check_rollback(o): # only [npx [--yes]] wrangler rollback <version> [--message TEXT] [--name WORKER] [--yes|-y]
 tools/deploy/guarded_deploy.py | i = wrangler_at(o.cmd)
-tools/deploy/guarded_deploy.py | if not ok: raise Refuse(77, "emergency rollback only allows: [npx [--yes]] wrangler rollback <the same version> [flags]")
+tools/deploy/guarded_deploy.py | raise Refuse(77, "emergency rollback only allows: [npx [--yes]] wrangler rollback <the same version> "
+tools/deploy/guarded_deploy.py | "[--message TEXT] [--name WORKER] [--yes|-y]")
+tools/deploy/guarded_deploy.py | if "CLOUDFLARE_ENV" in os.environ: # wrangler reads it like --env
 tools/deploy/guarded_deploy.py | def check_cmd(o): # the guard runs wrangler itself, from its own fresh checkout, so only two plain forms are accepted
 tools/deploy/guarded_deploy.py | if i and o.cmd[i:i + 1] == ["d1"]: # one d1 form only: no execute, export, delete, migrations list/create, --local, --preview, ...
 tools/deploy/guarded_deploy.py | if o.cmd[i:i + 3] != ["d1", "migrations", "apply"] or o.cmd[i + 4:] != ["--remote"] or len(o.cmd) != i + 5 or not DB_NAME.fullmatch(o.cmd[i + 3]):
@@ -671,6 +676,13 @@ tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(Fake
 tools/deploy/tests/test_guarded_deploy.py | rc = self.run_guard(tools, "--emergency-rollback", "v1", cmd=("npx", "wrangler", "rollback", "v1"))
 tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.calls, [(["npx", "wrangler", "rollback", "v1"], str(self.wd), None)])
 tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.log_lines()[0][1], "EMERGENCY-ROLLBACK")
+tools/deploy/tests/test_guarded_deploy.py | rb = ("npx", "wrangler", "rollback", "v1")
+tools/deploy/tests/test_guarded_deploy.py | for extra in ((), ("--message", "bad deploy"), ("--message=bad deploy",), ("--name", "my-worker"),
+tools/deploy/tests/test_guarded_deploy.py | ("--name=my-worker",), ("--yes",), ("-y",), ("--message", "m", "--name", "w", "-y")):
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--emergency-rollback", "v1", cmd=(*rb, *extra)), 0)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--emergency-rollback", "v1", cmd=(*rb, *extra)), 77)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--emergency-rollback", "v1",
+tools/deploy/tests/test_guarded_deploy.py | cmd=("npx", "wrangler", "rollback", "v1")), 88)
 tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(gd.jsonc(WRANGLER_JSONC % DB)["d1_databases"][0]["database_name"], DB)
 tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(gd.jsonc(WRANGLER_JSONC % DB)["$schema"], "node_modules/wrangler/config-schema.json")
 tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(gd.jsonc(WRANGLER_JSONC % DB)["rules"][0]["globs"], ["**/*.toml"])
@@ -718,23 +730,110 @@ tools/deploy/tests/test_real_wrangler.py | a, b = files(os.path.join(self.tmp, g
 tools/deploy/tests/test_real_wrangler.py | self.assertLessEqual(set(differ), {"README.md"}, "only wrangler's generated README (a timestamp) may differ")
 tools/model-guard/README.md | # model-guard A small tool that catches retired or deprecated Claude model IDs in code and config before they cause failed API calls.
 tools/model-guard/README.md | A call to a retired model ID fails at run time with `not_found_error`, often in a script that runs rarely, so every project made from this template runs this guard in CI (rules/quality-and-review.md rule 6). - `retired-claude-models.txt`: the list, from Anthropic's [model deprecations page](https://platform.claude.com/docs/en/about-claude/model-deprecations), with a "Last refreshed" date. - `python3 tools/model-guard/model_guard.py [PATH ...]` exits 1 on a match and prints only `path:line: model-id`.
-tools/model-guard/README.md | With no path it scans the current folder. - `python3 tools/model-guard/model_guard.py --check-source` fetches the public page (no API key) and exits 2 when the list is out of date. - `model-guard: allow` on a line skips it. - Tests: `tests/test_model_guard.py` (offline).
+tools/model-guard/README.md | With no path it scans the current folder. - `python3 tools/model-guard/model_guard.py --check-source` fetches the public page (no API key) and exits 2 when the list is out of date. - `model-guard: allow` on a line skips it. - Local skips (none by default): folders or files the guard must never read, such as private folders or a local secret store.
+tools/model-guard/README.md | Set `MODEL_GUARD_SKIP_DIRS` / `MODEL_GUARD_SKIP_FILES` (comma-separated), or keep them in your own `.model-guard.json` (`{"skip_dirs": [...], "skip_files": [...]}`; or `--config FILE`, `$MODEL_GUARD_CONFIG`).
 tools/model-guard/README.md | CI: `.github/workflows/model-guard.yml` runs the tests and the scan on every pull request and push to main, and `--check-source` weekly (Mondays 13:17 UTC).
 tools/model-guard/README.md | Option, not used: `GET /v1/models` lists the models a key can call and uses no tokens, but needs the API key.
+tools/model-guard/model_guard.py | model_guard.py --config FILE: read local skips from FILE (see below); exit 2 if it is missing or malformed.
 tools/model-guard/model_guard.py | Standard library only; no API key.
+tools/model-guard/model_guard.py | Local skips (folders or files never read, for example private folders or local secret stores): none by default.
+tools/model-guard/model_guard.py | config file {"skip_dirs": [...], "skip_files": [...]}: --config FILE, else $MODEL_GUARD_CONFIG, else
 tools/model-guard/model_guard.py | SOURCE = "https://platform.claude.com/docs/en/about-claude/model-deprecations.md"
 tools/model-guard/model_guard.py | SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "site-packages"}
-tools/model-guard/model_guard.py | SKIP_FILES = {n.strip() for n in os.environ.get("MODEL_GUARD_SKIP_FILES", "").split(",") if n.strip()}
-tools/model-guard/model_guard.py | def files(paths, skip):
-tools/model-guard/model_guard.py | dirs[:] = [d for d in dirs if d not in SKIP_DIRS and (Path(root) / d).resolve() not in skip]
-tools/model-guard/model_guard.py | if name not in SKIP_FILES and f.resolve() not in skip:
-tools/model-guard/model_guard.py | def scan(paths, entries, skip=()):
-tools/model-guard/model_guard.py | skip = {Path(s).resolve() for s in skip}
-tools/model-guard/model_guard.py | for f in files(paths, skip):
+tools/model-guard/model_guard.py | # Local skips from the environment (none by default; see the module docstring).
+tools/model-guard/model_guard.py | SKIP_FILES = _entries(os.environ.get("MODEL_GUARD_SKIP_FILES", ""))
+tools/model-guard/model_guard.py | SKIP_DIR_NAMES = _entries(os.environ.get("MODEL_GUARD_SKIP_DIRS", ""))
+tools/model-guard/model_guard.py | class ConfigError(Exception):
+tools/model-guard/model_guard.py | """The skip config is missing or malformed; the message never repeats its values."""
+tools/model-guard/model_guard.py | """(skip_dirs, skip_files) entries from a JSON config file."""
+tools/model-guard/model_guard.py | if not isinstance(data, dict) or set(data) - {"skip_dirs", "skip_files"}:
+tools/model-guard/model_guard.py | raise ConfigError("must be an object with only skip_dirs and skip_files")
+tools/model-guard/model_guard.py | for key in ("skip_dirs", "skip_files"):
+tools/model-guard/model_guard.py | """(dir names, file names, resolved paths) to skip, from the environment plus the config file."""
+tools/model-guard/model_guard.py | dir_names, dir_paths = split(SKIP_DIR_NAMES, ".")
+tools/model-guard/model_guard.py | file_names, file_paths = split(SKIP_FILES, ".")
+tools/model-guard/model_guard.py | class Refused(Exception):
+tools/model-guard/model_guard.py | raise Refused(f"skipped symbolic link {s}")
+tools/model-guard/model_guard.py | def _skip_ids(skip):
+tools/model-guard/model_guard.py | for s in skip:
+tools/model-guard/model_guard.py | def _walk(paths, skip, dir_names=None, file_names=None):
+tools/model-guard/model_guard.py | dir_names = SKIP_DIR_NAMES if dir_names is None else dir_names
+tools/model-guard/model_guard.py | file_names = SKIP_FILES if file_names is None else file_names
+tools/model-guard/model_guard.py | skip_ids = _skip_ids(skip)
+tools/model-guard/model_guard.py | if _ident(st) in skip_ids:
+tools/model-guard/model_guard.py | if d in SKIP_DIRS or d in dir_names:
+tools/model-guard/model_guard.py | if stat.S_ISDIR(dst.st_mode) and _ident(dst) not in skip_ids:
+tools/model-guard/model_guard.py | if stat.S_ISREG(fst.st_mode) and _ident(fst) not in skip_ids:
+tools/model-guard/model_guard.py | def files(paths, skip, dir_names=None, file_names=None):
+tools/model-guard/model_guard.py | for f, _data in _walk(paths, skip, dir_names, file_names):
+tools/model-guard/model_guard.py | def scan(paths, entries, skip=(), dir_names=None, file_names=None):
+tools/model-guard/model_guard.py | for f, data in _walk(paths, skip, dir_names, file_names):
+tools/model-guard/model_guard.py | ap.add_argument("--config", help="JSON file with skip_dirs and skip_files (default: ./.model-guard.json)")
 tools/model-guard/model_guard.py | print("model-guard: could not read the page's tables; check it by hand")
-tools/model-guard/model_guard.py | hits = scan(a.paths, entries, skip=[a.list, HERE / "tests"])
+tools/model-guard/model_guard.py | dir_names, file_names, skip_paths = local_skips(a.config)
+tools/model-guard/model_guard.py | print(f"model-guard: skip config {e}")
+tools/model-guard/model_guard.py | hits = scan(a.paths, entries, skip=[a.list, HERE / "tests", *skip_paths], dir_names=dir_names,
 tools/model-guard/retired-claude-models.txt | # Retired and deprecated Claude API model IDs.
 tools/model-guard/retired-claude-models.txt | A match fails tools/model-guard/model_guard.py. # Source: https://platform.claude.com/docs/en/about-claude/model-deprecations # Last refreshed: 2026-10-26 (ET), from its status and history tables.
 tools/model-guard/tests/test_model_guard.py | self.assertIn("platform.claude.com/docs/en/about-claude/model-deprecations", head)
+tools/model-guard/tests/test_model_guard.py | r = self.run_guard(d, MODEL_GUARD_SKIP_DIRS="other, local-folder") # a name skips it at any depth
+tools/model-guard/tests/test_model_guard.py | r = self.run_guard(".", cwd=d, MODEL_GUARD_SKIP_DIRS="local-folder,b/keep") # a path skips that one folder
+tools/model-guard/tests/test_model_guard.py | Path(d, ".model-guard.json").write_text(json.dumps({"skip_dirs": ["data"], "skip_files": ["store.json"]}))
+tools/model-guard/tests/test_model_guard.py | cfg.write_text(json.dumps({"skip_dirs": [str(Path(d, "data"))], "skip_files": ["sub/store.json"]}))
+tools/model-guard/tests/test_model_guard.py | cfg.write_text(json.dumps({"skip_dirs": [str(Path(d, "data"))], "skip_files": ["store.json"]}))
+tools/model-guard/tests/test_model_guard.py | for body in ('{"skip_dirs": "SENTINEL-dir"}', '{"other": ["SENTINEL-x"]}', "SENTINEL not json", '[]'):
+tools/model-guard/tests/test_model_guard.py | self.assertIn("skipped symbolic link", r.stderr)
+tools/model-guard/tests/test_model_guard.py | self.assertEqual(mg.SKIP_DIRS, {".git", "node_modules", ".venv", "venv", "__pycache__", "site-packages"})
+tools/model-guard/tests/test_model_guard.py | "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(len(m.SKIP_FILES),len(m.SKIP_DIR_NAMES))")
 tools/model-guard/tests/test_model_guard.py | self.assertEqual(mg.scan([HERE.parent.parent], ENTRIES, skip=[mg.LIST, HERE / "tests"]), [])
 {{ _copier_conf.answers_file }}.jinja | # Changes here will be overwritten by Copier; do not edit by hand. {{ _copier_answers|to_nice_yaml -}}
+tools/upstream/tests/test_upstream.py | Shipped with the project-template kind so every consuming repo runs these tests on its own copy of tools/upstream
+tools/upstream/tests/test_upstream.py | points at a local git repo). Needs pytest and git; the Copier test also needs copier (skipped without it).
+tools/upstream/tests/test_upstream.py | pytest.skip("tools/upstream not found next to these tests or above them; set UPSTREAM_TOOLS", allow_module_level=True)
+tools/upstream/tests/test_upstream.py | # Timestamps built from parts, so no literal calendar date sits in a shipped file.
+tools/upstream/tests/test_upstream.py | return sh(cwd, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main",
+tools/upstream/tests/test_upstream.py | def release(repo, tag, files, remove=(), manifest=True):
+tools/upstream/tests/test_upstream.py | c1 = release(upstream, "v0.1.0", {
+tools/upstream/tests/test_upstream.py | c2 = release(upstream, "v0.2.0", {"personal-memory/framework/tools/a.py": "A = 2\n",
+tools/upstream/tests/test_upstream.py | git(upstream, "tag", "v0.3.0-rc1", "HEAD") # pre-release: never picked
+tools/upstream/tests/test_upstream.py | shutil.copytree(TOOLS, consumer / "tools" / "upstream", ignore=shutil.ignore_patterns("__pycache__", "workflows", "tests"))
+tools/upstream/tests/test_upstream.py | release(world["up"], "v0.4.0", {"harness/AGENTS.base.md": "rules v4\nload AGENTS.local.md\n"})
+tools/upstream/tests/test_upstream.py | assert "AGENTS.local.md" not in pin(c)["paths"] and pin(c)["exceptions"] == []
+tools/upstream/tests/test_upstream.py | def test_highest_stable_tag_ignores_prereleases(world):
+tools/upstream/tests/test_upstream.py | assert p["paths"] == ["framework/c.md", "framework/tools/a.py"] and p["exceptions"] == []
+tools/upstream/tests/test_upstream.py | assert drift(c, "--verify-remote").returncode == 0
+tools/upstream/tests/test_upstream.py | write(c, "framework/tools/a.py", "A = 'emergency fix'\n")
+tools/upstream/tests/test_upstream.py | p["exceptions"] = [{"path": "framework/tools/a.py", "sha256": up.sha256_file(c / "framework/tools/a.py"),
+tools/upstream/tests/test_upstream.py | "expires": FUTURE, "reason": "emergency fix, upstream within 7 days"}]
+tools/upstream/tests/test_upstream.py | assert r.returncode == 1 and "exception expired" in r.stdout
+tools/upstream/tests/test_upstream.py | write(c, "framework/tools/a.py", "A = 'another edit'\n") # exception covers other bytes
+tools/upstream/tests/test_upstream.py | assert r.returncode == 1 and "differs from the sha256 its exception covers" in r.stdout
+tools/upstream/tests/test_upstream.py | r = drift(c, "--verify-remote")
+tools/upstream/tests/test_upstream.py | p["exceptions"] = [{"path": "framework/b.md", "sha256": up.sha256_file(c / "framework/b.md"),
+tools/upstream/tests/test_upstream.py | git(c, "add", "-A"); git(c, "commit", "-qm", "emergency fix")
+tools/upstream/tests/test_upstream.py | # v0.2.0 removes b.md upstream: the file leaves and so does its exception
+tools/upstream/tests/test_upstream.py | assert pin(c)["exceptions"] == [] and not (c / "framework/b.md").exists()
+tools/upstream/tests/test_upstream.py | git(c, "add", "-A"); git(c, "commit", "-qm", "emergency fix 2")
+tools/upstream/tests/test_upstream.py | release(u, "v0.2.1", {"personal-memory/framework/c.md": "newer doc\n"})
+tools/upstream/tests/test_upstream.py | assert pin(c)["exceptions"][0]["path"] == "framework/tools/a.py" # still a local fix: kept
+tools/upstream/tests/test_upstream.py | release(u, "v0.2.2", {"personal-memory/framework/tools/a.py": "A = 3\n"})
+tools/upstream/tests/test_upstream.py | assert r.returncode == 0 and pin(c)["exceptions"] == [] and "exception dropped" in r.stderr
+tools/upstream/tests/test_upstream.py | release(u, "v0.2.5", {"personal-memory/framework/d.md": "d\n"}, manifest=False) # stale manifest
+tools/upstream/tests/test_upstream.py | assert p["overlay"] == ["AGENTS.base.md"] and "AGENTS.base.md" not in p["paths"] and p["exceptions"] == []
+tools/upstream/tests/test_upstream.py | assert drift(c).returncode == 0 # no exception needed, ever
+tools/upstream/tests/test_upstream.py | release(world["up"], "v0.4.0", {"harness/AGENTS.base.md": "rules v4\n", "harness/docs/x.md": "x\n"})
+tools/upstream/tests/test_upstream.py | "mechanism": "vendor", "paths": ["x"], "exceptions": [], "overlay": ["README.md"]}
+tools/upstream/tests/test_upstream.py | with pytest.raises(up.UpstreamError, match="not an upstream-owned path"): # no exception for an overlay path
+tools/upstream/tests/test_upstream.py | up.validate_pin(dict(good, exceptions=[{"path": "README.md", "sha256": "c", "expires": FUTURE, "reason": "r"}]))
+tools/upstream/tests/test_upstream.py | "mechanism": "vendor", "paths": ["x"], "exceptions": []}
+tools/upstream/tests/test_upstream.py | up.validate_pin(dict(good, exceptions=[{"path": "y", "sha256": "c", "expires": FUTURE, "reason": "r"}]))
+tools/upstream/tests/test_upstream.py | up.validate_pin(dict(good, exceptions=[{"path": "x", "sha256": "c", "expires": Y_FAR + "-01-01T00:00:00+02:00",
+tools/upstream/tests/test_upstream.py | release(u, "v0.1.0", {})
+tools/upstream/tests/test_upstream.py | release(u, "v0.2.0", {"t/rules/a.md": "rule a v2\n", "t/rules/b.md": "rule b\n"})
+tools/upstream/tests/test_upstream.py | shutil.copytree(TOOLS, c / "tools" / "upstream", ignore=shutil.ignore_patterns("__pycache__", "workflows", "tests"))
+tools/upstream/tests/test_upstream.py | ans.write_text(good.replace(str(u), "gh:someone/else"))
+tools/upstream/tests/test_upstream.py | if not (TOOLS / "workflows" / "upstream-upgrade.yml").is_file():
+tools/upstream/tests/test_upstream.py | pytest.skip("no workflows/ folder in this copy of tools/upstream")
+tools/upstream/tests/test_upstream.py | wf = (TOOLS / "workflows" / "upstream-upgrade.yml").read_text()
+tools/upstream/tests/test_upstream.py | assert "workflow_dispatch" in wf and "cron:" in wf
+tools/upstream/tests/test_upstream.py | assert "ARCH_REFRESH_APP_PRIVATE_KEY" in wf and "actions/create-github-app-token" in wf

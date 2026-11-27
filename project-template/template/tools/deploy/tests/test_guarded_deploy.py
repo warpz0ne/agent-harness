@@ -1468,6 +1468,34 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(tools.calls, [(["npx", "wrangler", "rollback", "v1"], str(self.wd), None)])
         self.assertEqual(self.log_lines()[0][1], "EMERGENCY-ROLLBACK")
 
+    def test_rollback_allows_only_message_name_and_yes(self):
+        rb = ("npx", "wrangler", "rollback", "v1")
+        for extra in ((), ("--message", "bad deploy"), ("--message=bad deploy",), ("--name", "my-worker"),
+                      ("--name=my-worker",), ("--yes",), ("-y",), ("--message", "m", "--name", "w", "-y")):
+            with self.subTest(extra):
+                tools = FakeTools()
+                self.assertEqual(self.run_guard(tools, "--emergency-rollback", "v1", cmd=(*rb, *extra)), 0)
+                self.assertEqual(tools.calls, [([*rb, *extra], str(self.wd), None)])
+
+    def test_rollback_refuses_config_env_and_every_other_flag(self):
+        rb = ("npx", "wrangler", "rollback", "v1")
+        for extra in (("--config", "other.jsonc"), ("--config=other.jsonc",), ("-c", "x"), ("--env", "staging"),
+                      ("--env=staging",), ("-e", "staging"), ("--cwd", "/tmp"), ("--experimental-x",), ("--yes=1",),
+                      ("--message",), ("--message", "--config"), ("--message", "a;b"), ("--message", "a$(b)"),
+                      ("--message", "line\nbreak"), ("--message", "x" * 161), ("--name", "Bad_Name"), ("--name", "-x"),
+                      ("--name", "a", "--name", "b"), ("--yes", "-y"), ("stray",), ("--message", "m", "extra")):
+            with self.subTest(extra):
+                tools = FakeTools()
+                self.assertEqual(self.run_guard(tools, "--emergency-rollback", "v1", cmd=(*rb, *extra)), 77)
+                self.assertEqual(tools.calls, [])
+
+    def test_rollback_refuses_cloudflare_env(self):
+        tools = FakeTools()
+        with mock.patch.dict(os.environ, {"CLOUDFLARE_ENV": "staging"}):
+            self.assertEqual(self.run_guard(tools, "--emergency-rollback", "v1",
+                                            cmd=("npx", "wrangler", "rollback", "v1")), 88)
+        self.assertEqual(tools.calls, [])
+
 
 class HelperTest(unittest.TestCase):
     def test_jsonc_reads_comments_and_trailing_commas_but_never_changes_strings(self):

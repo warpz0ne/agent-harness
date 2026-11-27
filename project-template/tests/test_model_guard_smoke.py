@@ -12,11 +12,11 @@ README = TOOL / "README.md"
 
 # Pinned sha256 of the guard, its list and its tests. A change needs a reviewed PR that updates these pins.
 PINNED_SHA256 = {
-    "model_guard.py": "e54e08b6584bbf537c9d4bd20e53e4ccf41937768caf2884ad1a8ad135af2f96",
+    "model_guard.py": "b7f3d5d8513e8b2731e47d9ca7c098326768ac42acafe6e050e431ca5b8eb67c",
     "retired-claude-models.txt": "b6c35c77e42400a9ad5d42e0745deefe4fe31e8308870a949db12c6419267339",
-    "tests/test_model_guard.py": "934fe17a6a8c3a558a07b7dd7985a65d26f4268bfc5d5e9358b420477e5c9d64",
+    "tests/test_model_guard.py": "8d9c89d5eb457c7bb89fe1c1f092b3e7dc7744fcf06d66faba6886bab2f83558",
 }
-CI_SHA256 = "1119b4e1fb804af7cb742426d9f1aec8f3d773025bb3aa666af5380803e0ea5c"  # .github/workflows/model-guard.yml
+CI_SHA256 = "a24abb7fcbcd3dd072f9db5413469691ecde30930f91529652ba8b4d4d79878c"  # .github/workflows/model-guard.yml
 TEMPLATE_CI = ROOT / "template" / ".github" / "workflows" / "model-guard.yml"
 REPO_CI = ROOT / ".github" / "workflows" / "model-guard.yml"
 QUALITY = ROOT / "template" / "rules" / "quality-and-review.md"
@@ -106,7 +106,8 @@ def check_workflow(path, prefix):
     assert '    - cron: "17 13 * * 1"  # Mondays 13:17 UTC' in lines
     for trigger in ("  pull_request:", "  push:", "    branches: [main]", "  workflow_dispatch:"):
         assert trigger in lines, trigger
-    assert "      - uses: actions/checkout@v4" in lines
+    assert "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2" in lines  # full commit SHA
+    assert not [l for l in lines if "uses:" in l and not re.search(r"@[0-9a-f]{40}( |$)", l)], "every action pinned to a SHA"
     assert f"      - run: python3 -m unittest discover -s {prefix}tools/model-guard/tests -v" in lines
     assert f"      - run: python3 {prefix}tools/model-guard/model_guard.py ." in lines
     # --check-source appears once, only in the step guarded by the schedule/workflow_dispatch condition.
@@ -126,7 +127,7 @@ def test_unit_tests_pass_under_unittest():
     r = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(TOOL / "tests")],
                        cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "Ran 10 tests" in r.stderr
+    assert "Ran 17 tests" in r.stderr
 
 
 def test_quality_rules_require_model_guard_in_ci():

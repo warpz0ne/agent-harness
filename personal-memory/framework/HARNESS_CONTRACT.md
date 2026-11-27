@@ -80,6 +80,27 @@ python3 framework/tools/memlib.py revoke <origin-label> <YYYY-MM-DD>
 python3 framework/tools/update_manifest.py
 ```
 
+### 6. Supersede a record (a newer fact replaces an older one)
+
+```bash
+python3 framework/tools/memlib.py supersede <old pm-id> <new pm-id>     # old: status superseded, valid_to closed
+python3 framework/tools/update_manifest.py
+```
+
+### 7. Look facts up (instead of loading the fact store whole)
+
+```bash
+python3 framework/tools/search.py query "<words>" [--as-of YYYY-MM-DD] [--max-tier N] [--json]
+```
+
+### 8. Weekly and per-PR quality checks
+
+```bash
+python3 framework/tools/stale_report.py              # data/reports/STALE.md: ids and counts only
+python3 framework/tools/memeval.py --max-leaks 0     # recall eval on the private question set
+python3 framework/tools/sensitive_policy.py check    # the sensitive-category policy table
+```
+
 ---
 
 ## Invariants (all harness integrations must enforce)
@@ -94,6 +115,8 @@ python3 framework/tools/update_manifest.py
 | I5 | No personal data (names, birthdates, financials, contact refs) is embedded in this contract, in any file under `framework/`, or in generic harness/template repos | Architectural: harness reads only paths/commands; `tests/test_framework_guard.py` |
 | I6 | `MANIFEST.sha256` is regenerated after every content change | `update_manifest.py` must be run before commit |
 | I7 | All tests pass before any PR merge | CI or manual: `python3 -m unittest discover -s framework/tests` |
+| I8 | The search index is derived and **never committed**; tombstoned and revoked records are never indexed | `search.py` writes a self-ignoring index directory and skips dead records; `FACTS.jsonl` stays the source of truth |
+| I9 | Supersession closes, never deletes: the old record keeps its text, gets `status: superseded`, `superseded_by` and a closed `valid_to` | `memlib.supersede()`; `factcheck.py` allows `superseded_by` only on superseded records |
 
 ---
 
@@ -118,6 +141,11 @@ python3 framework/tools/update_manifest.py
 | `framework/tools/factcheck.py` | Shared fact-record validation | No |
 | `framework/tools/graphlib.py`, `framework/tools/intake.py` | Graph validation; candidate intake | No |
 | `framework/tools/update_manifest.py` | Manifest regeneration | No |
+| `framework/tools/search.py`, `framework/tools/memeval.py` | Fact search over a derived index; recall eval | No |
+| `framework/tools/classify.py`, `framework/tools/backfill.py`, `framework/tools/stale_report.py`, `framework/tools/sensitive_policy.py` | Memory class and tier defaults; backfill proposals; stale report; policy validator | No |
+| `.memory-index/` | Derived search index (never committed; rebuildable) | **Yes, derived: never commit or copy** |
+| `<data>/SENSITIVE_POLICY.json` | The owner's sensitive-category policy | **Yes** |
+| `<data>/eval/QUESTIONS.jsonl` | The owner's private eval questions | **Yes** |
 | `framework/tests/` | Regression suite, framework guard, data checks | No |
 | `framework/adapters/openai.md`, `framework/adapters/grok.md` | Provider adapters | No |
 | `<data>/OWNER.md` | Owner-specific rules and dated records | **Yes** |
@@ -150,7 +178,7 @@ The owner's response updates the record status from `conflict-pending` to the ch
 
 ## Schema version
 
-`schema_version: "1.0"` — see `framework/SCHEMA.md` for the full field definitions. Increment the minor version for additive field changes; increment the major version for breaking changes to `id` derivation, status values, or merge invariants.
+`schema_version: "1.1"` (1.1 added optional fact fields: valid time, `superseded_by`, `confidence`, `review_by`, `gap`, `memory_class`) — see `framework/SCHEMA.md` for the full field definitions. Increment the minor version for additive field changes; increment the major version for breaking changes to `id` derivation, status values, or merge invariants.
 
 ---
 

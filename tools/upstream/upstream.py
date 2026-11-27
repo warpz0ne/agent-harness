@@ -9,6 +9,8 @@ Terms
   manifest    UPSTREAM-MANIFEST.json at the root of every release: for each vendored kind, consumer path -> sha256.
   pin         .upstream.json in the consumer: repo, tag, commit, manifest_sha256, paths, exceptions (+ kind, mechanism).
   exception   a scoped, expiring local edit of one upstream-owned file: {path, sha256, expires (UTC), reason}.
+  overlay     optional pin list of release paths the consumer owns instead (its own AGENTS.md, README.md, ...): an
+              update never writes or removes them, the drift check skips them, and they need no exception.
 """
 import datetime as _dt, fnmatch, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 
@@ -93,14 +95,22 @@ def walk_files(root):
 
 # ---------- manifest ----------
 
+def is_local_overlay(rel):
+    """A file named *.local.* belongs to a consumer's overlay (AGENTS.local.md, README.local.md, ...)."""
+    return ".local." in rel.rsplit("/", 1)[-1]
+
+
 def build_manifest(root):
-    """The manifest dict for a release tree at root (the personal-agent-harness checkout)."""
+    """The manifest dict for a release tree at root (the personal-agent-harness checkout).
+    A release never ships a *.local.* file: that name is reserved for consumer overlays."""
     kinds = {}
     for kind, (src, include) in sorted(KINDS.items()):
         base = os.path.join(root, src)
         files = {}
         if os.path.isdir(base):
             for rel in walk_files(base):
+                if is_local_overlay(rel):
+                    raise UpstreamError(f"{src}/{rel}: *.local.* names are reserved for consumer overlays")
                 if any(glob_match(rel, g) for g in include):
                     files[rel] = sha256_file(os.path.join(base, rel))
         kinds[kind] = {"source": src, "include": include, "files": files}
@@ -165,6 +175,17 @@ def validate_pin(pin):
         raise UpstreamError(f"{PIN_NAME}: manifest_sha256 must be a SHA-256 hex digest")
     if pin["mechanism"] not in ("vendor", "copier"):
         raise UpstreamError(f"{PIN_NAME}: mechanism must be 'vendor' or 'copier'")
+    overlay = pin.get("overlay", [])
+    if not isinstance(overlay, list) or not all(isinstance(x, str) for x in overlay):
+        raise UpstreamError(f"{PIN_NAME}: 'overlay' must be a list of paths")
+    if len(set(overlay)) != len(overlay):
+        raise UpstreamError(f"{PIN_NAME}: 'overlay' lists a path twice")
+    for x in overlay:
+        check_rel(x)
+        if x == PIN_NAME or x == PIN_MANIFEST_COPY:
+            raise UpstreamError(f"{PIN_NAME}: {x} cannot be overlay")
+        if x in pin["paths"]:
+            raise UpstreamError(f"{PIN_NAME}: {x} is both upstream-owned (paths) and overlay; remove it from paths")
     seen = set()
     for i, e in enumerate(pin["exceptions"]):
         if not isinstance(e, dict):
@@ -289,15 +310,26 @@ def kind_files(manifest, kind):
 
 # ---------- path safety ----------
 
-def safe_path(repo, rel):
-    """Absolute path for rel inside repo, or UpstreamError. rel must be relative, normalised, without '..', and no
-    existing ancestor may be a symbolic link or a non-directory, nor the file itself a link: nothing an update writes,
-    deletes or reads can leave the repository."""
+def overlay_of(pin):
+    return set(pin.get("overlay", [])) if pin else set()
+
+
+def check_rel(rel):
+    """rel is a relative, normalised path without '..' that does not enter .git; returns its parts."""
     if not isinstance(rel, str) or not rel or rel.startswith("/") or "\\" in rel or "\0" in rel:
         raise UpstreamError(f"unsafe path {rel!r}")
     parts = rel.split("/")
     if any(p in ("", ".", "..") for p in parts) or parts[0] == ".git":
         raise UpstreamError(f"unsafe path {rel!r}")
+    return parts
+
+
+def safe_path(repo, rel):
+    """Absolute path for rel inside repo, or UpstreamError. rel must be relative, normalised, without '..', and no
+    existing ancestor may be a symbolic link or a non-directory, nor the file itself a link: nothing an update writes,
+    deletes or reads can leave the repository. Writers also open with O_NOFOLLOW (update.py), so a link that appears
+    after this check is refused too."""
+    parts = check_rel(rel)
     cur = os.path.abspath(repo)
     for p in parts[:-1]:
         cur = os.path.join(cur, p)

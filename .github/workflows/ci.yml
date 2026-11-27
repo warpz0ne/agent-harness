@@ -32,6 +32,12 @@ jobs:
       - name: personal-memory
         working-directory: personal-memory
         run: python3 -m unittest discover -s framework/tests && python3 framework/tools/graphlib.py check
+      - name: personal-memory sensitive-category policy (passes with a note until data/SENSITIVE_POLICY.json exists)
+        working-directory: personal-memory
+        run: python3 framework/tools/sensitive_policy.py check
+      - name: personal-memory recall eval (passes with a note until a question set exists; leaks must be 0)
+        working-directory: personal-memory
+        run: python3 framework/tools/memeval.py --max-leaks 0
       - name: personal-memory framework stays generic (exports clean, no personal values)
         working-directory: personal-memory
         run: python3 framework/tools/export_framework.py "$RUNNER_TEMP/framework-export"

@@ -7,10 +7,17 @@
   runstatus.py --open                      read-only, runs not yet merged/deployed (stopped ones included)
 
 STAGE: built reviewed tested carded ledgered merged deployed stopped. Files: <root>/<owner>/<name>/<pr>.json (state) and
-<pr>.events.jsonl (append-only); root = $RUNSTATUS_DIR or ~/.harness/runs; modes 600/700. emit is fail-open: it exits 0 and
+<pr>.events.jsonl (append-only); modes 600/700. emit is fail-open: it exits 0 and
 prints one `runstatus: status not written (reason)` line on any problem (--strict: exit 2 invalid, 1 I/O). Every value is
 checked against a strict pattern and a token filter before it is written, so no secret or free text can land in a file. Read-only commands
-never create anything. Env read: RUNSTATUS_DIR and RUNSTATUS_LEDGER (paths) only.
+never create anything.
+
+Settings (each: environment variable, else the key in the harness config file, else the default):
+  RUNSTATUS_DIR      runs_dir   status root                     default ~/.harness/runs
+  RUNSTATUS_LEDGER   ledger     approvals ledger (read only)    default ~/.harness/approvals/ledger.jsonl
+  HARNESS_TZ         tz         IANA zone for times             default UTC
+  HARNESS_TZ_LABEL   tz_label   zone label printed after times  default the zone's own abbreviation
+Harness config file: $HARNESS_CONFIG, else ~/.harness/config.json if it exists; a JSON object (other keys ignored).
 """
 import argparse, datetime as dt, fcntl, json, os, re, sys, tempfile
 
@@ -27,12 +34,35 @@ class V(Exception): pass  # validation problem; the message never contains the r
 class P(argparse.ArgumentParser):
     def error(self, m): raise V("bad arguments")
 
-def root(): return os.environ.get("RUNSTATUS_DIR") or os.path.expanduser("~/.harness/runs")
+LABEL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+-]{0,9}")
+_CFG = None
+def config():
+    """The harness config file as a dict ({} when absent). A malformed file is ignored with one stderr line."""
+    global _CFG
+    if _CFG is None:
+        path = os.environ.get("HARNESS_CONFIG") or os.path.expanduser("~/.harness/config.json")
+        try:
+            with open(path) as f: _CFG = json.load(f)
+            if not isinstance(_CFG, dict): raise ValueError
+        except FileNotFoundError: _CFG = {}
+        except (OSError, ValueError):
+            _CFG = {}; print("runstatus: harness config ignored (not a readable JSON object)", file=sys.stderr)
+    return _CFG
+def setting(env, key, default):
+    v = os.environ.get(env)
+    if v: return v
+    v = config().get(key)
+    return v if isinstance(v, str) and v else default
+def root(): return os.path.expanduser(setting("RUNSTATUS_DIR", "runs_dir", "~/.harness/runs"))
+def ledger_path(): return os.path.expanduser(setting("RUNSTATUS_LEDGER", "ledger", "~/.harness/approvals/ledger.jsonl"))
 def now():
     try:
         from zoneinfo import ZoneInfo
-        return dt.datetime.now(ZoneInfo(os.environ.get("HARNESS_TZ") or "UTC")).isoformat(timespec="seconds")
+        return dt.datetime.now(ZoneInfo(setting("HARNESS_TZ", "tz", "UTC"))).isoformat(timespec="seconds")
     except Exception: return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+def tz_label(d):
+    lab = setting("HARNESS_TZ_LABEL", "tz_label", "")
+    return lab if LABEL_RE.fullmatch(lab) else (d.strftime("%Z") or "")
 def need(rx, v, what):
     if not isinstance(v, str) or not rx.fullmatch(v): raise V("invalid " + what)
     return v
@@ -111,7 +141,7 @@ def emit(a):
 
 def ledger(st):
     try:
-        with open(os.environ.get("RUNSTATUS_LEDGER") or os.path.expanduser("~/.harness/approvals/ledger.jsonl")) as f: rows = f.read().splitlines()
+        with open(ledger_path()) as f: rows = f.read().splitlines()
     except OSError:
         return {"line": st["ledger_line"], "status": None, "error": "ledger not readable"} if st.get("ledger_line") else {"error": "ledger not readable"}
     def row(i):
@@ -128,7 +158,7 @@ def ledger(st):
 def when(ts, day=True):
     try: d = dt.datetime.fromisoformat(ts)
     except (TypeError, ValueError): return "an unknown time"
-    return "%d:%s %s%s" % (d.hour % 12 or 12, d.strftime("%M %p"), d.strftime("%Z") or "", d.strftime(" %a %b ") + str(d.day) if day else "")
+    return "%d:%s %s%s" % (d.hour % 12 or 12, d.strftime("%M %p"), tz_label(d), d.strftime(" %a %b ") + str(d.day) if day else "")
 
 def headline(st):
     s, h = st["stage"], (st.get("head") or "?")[:7]

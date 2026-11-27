@@ -131,13 +131,37 @@ def wait_green(o, api, token, sleep, now):  # with --wait, 73/74/75 are checked 
             sleep(POLL_SECONDS)
 def wrangler_at(cmd):  # how many words name wrangler at the start of cmd ([npx [--yes]] wrangler), or 0
     return next((len(p) for p in WRANGLER if cmd[:len(p)] == p), 0)
-def check_rollback(o):  # only [npx [--yes]] wrangler rollback <version> [--flag [value] | --flag=value ...]
+# The only flags an emergency rollback may carry, each at most once. Anything else (--config, --env, --cwd, ...) could
+# point wrangler at another config or environment than the checked one and is refused (77).
+ROLLBACK_VALUE_FLAGS = {"--message": re.compile(r"[ -~]{1,160}"),            # printable ASCII, one line
+                        "--name": re.compile(r"[a-z0-9][a-z0-9-]{0,62}")}    # a plain Worker name, never a flag
+ROLLBACK_BARE_FLAGS = {"--yes": "--yes", "-y": "--yes"}
+def rollback_flags_ok(words):
+    seen, k = set(), 0
+    while k < len(words):
+        w = words[k]
+        name, eq, val = w.partition("=")
+        if name in ROLLBACK_BARE_FLAGS and not eq:
+            key = ROLLBACK_BARE_FLAGS[name]
+        elif name in ROLLBACK_VALUE_FLAGS:
+            if not eq:
+                k += 1
+                if k == len(words): return False
+                val = words[k]
+            if val.startswith("-") or re.search(r"[;&|<>`$\\]", val) or not ROLLBACK_VALUE_FLAGS[name].fullmatch(val): return False
+            key = name
+        else:
+            return False
+        if key in seen: return False
+        seen.add(key); k += 1
+    return True
+def check_rollback(o):  # only [npx [--yes]] wrangler rollback <version> [--message TEXT] [--name WORKER] [--yes|-y]
     i = wrangler_at(o.cmd)
-    prev, ok = "", bool(i) and o.cmd[i:i + 2] == ["rollback", o.rollback]
-    for w in o.cmd[i + 2:] if ok else ():
-        flag = re.fullmatch(r"--?[A-Za-z][\w-]*(=.*)?", w, re.S)
-        ok, prev = ok and not re.search(r"[;&|<>`$\n]", w) and bool(flag or (prev and "=" not in prev)), w if flag else ""
-    if not ok: raise Refuse(77, "emergency rollback only allows: [npx [--yes]] wrangler rollback <the same version> [flags]")
+    if not (i and o.cmd[i:i + 2] == ["rollback", o.rollback] and rollback_flags_ok(o.cmd[i + 2:])):
+        raise Refuse(77, "emergency rollback only allows: [npx [--yes]] wrangler rollback <the same version> "
+                         "[--message TEXT] [--name WORKER] [--yes|-y]")
+    if "CLOUDFLARE_ENV" in os.environ:  # wrangler reads it like --env
+        raise Refuse(88, "CLOUDFLARE_ENV is set; unset it (the guard uses the top-level config only)")
     if not os.path.isdir(o.wd): raise Refuse(70, "workdir does not exist")
     return verify(git, o.wd, "rev-parse", "HEAD") or "-", "-"  # any existing folder will do; its commit is logged when known
 def check_cmd(o):  # the guard runs wrangler itself, from its own fresh checkout, so only two plain forms are accepted

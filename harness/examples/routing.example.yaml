@@ -1,4 +1,6 @@
 # Which vendor does which job. Copy to your project as routing.yaml and edit.
+# Live rules live in routing.yaml (or the path in $HARNESS_ROUTING or the harness config's "routing" key); tools
+# that read routing rules resolve the path in that order. This example is replaced on every upstream update.
 # Rule enforced by the harness: reviewer and tester vendors differ from the builder's.
 lanes:
   builder:  { vendor: anthropic, tool: claude-code }
