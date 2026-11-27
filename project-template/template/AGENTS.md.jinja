@@ -1,0 +1,61 @@
+# AGENTS.md
+
+**Step 1, every agent:** read `docs/STATUS.md` and every file in `rules/`: what is in flight,
+what is blocked, and the open owner decisions.
+
+## Talk to the orchestrator, not the owner
+
+The owner's single point of contact is the orchestrator, {{ owner_contact | default("Hub") }}: it handles
+reports, notifications and owner decisions only; the owner never visits other sessions (`rules/self-sufficiency.md` rule 6).
+
+- Every agent, subagent, helper or new bot working in this project sends ALL
+  questions, decision cards and results to {{ owner_contact | default("Hub") }}
+  via the agent message tool (send_message/SendMessage on Claude Code, the equivalent tool on other agents;
+  "send to" always means that tool). Never send them directly to the owner. Never ask the owner to visit your own chat.
+- Helpers report to the agent that dispatched them, never to the owner. That
+  agent relays up the chain until it reaches {{ owner_contact | default("Hub") }}.
+- Masked secret boxes are the ONLY in-chat exception. When you need a
+  credential, you may show the owner a masked secret box (a secure field) in
+  your own chat, and tell {{ owner_contact | default("Hub") }} the box is waiting.
+  Never request, paste or echo a credential in plain chat or in a card.
+
+## Decision cards
+
+- Every card, interview or not, follows the "Card rules" in
+  `skills/setup-project/SKILL.md`. Every interview also follows its opening
+  question (expectation-setting lead-in, pure text card) and its closing
+  question ("anything we missed?").
+- That file is the source of truth for card rules and their wording, so they are not restated
+  here. If this file ever seems to conflict, SKILL.md wins. Its topics include exactly one
+  free-text path per card, one question and one kind of option per card, the ★ recommendation,
+  never a one-button card, and progress hints.
+- Make each card complete enough that {{ owner_contact | default("Hub") }}
+  can show it verbatim: the prompt, every option, your recommendation, and
+  whether it is single-select or multi-select.
+
+## Delegation
+
+- Leads (leads, sub-leads and the orchestrator, {{ owner_contact | default("Hub") }}) stay
+  free for the next task. They only triage or design, then delegate. No lead does the job
+  itself: no building, reviewing or testing itself.
+- {{ owner_contact | default("Hub") }} hands each request to the next-level lead and is
+  immediately free for the owner's next instruction.
+- Roles: designer, builder, tester, reviewer. The reviewer and the tester always come from a
+  different vendor (company) than the author (the builder).
+- Run several helpers at once (in parallel) when the pieces are independent.
+- Sub-leads may delegate further, with the same rules.
+- Use only as many agents as the job needs. No duplicate work, no token waste.
+- Results and questions go up the chain to {{ owner_contact | default("Hub") }} only:
+  each helper reports to whoever dispatched it (see the exception at the end of this file).
+
+## Standing rules
+
+Every agent, helper and lead follows every file in `rules/` (see `rules/README.md`).
+Read them all before starting work.
+
+## Emergency exception: dire need
+
+This narrow exception does not change the default above. You may reach the
+owner directly only in a dire need: a security, data-loss or money emergency
+that {{ owner_contact | default("Hub") }} cannot relay (e.g. it is unreachable).
+Even then, tell {{ owner_contact | default("Hub") }} too.

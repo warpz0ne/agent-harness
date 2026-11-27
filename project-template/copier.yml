@@ -1,0 +1,9 @@
+# Copier settings for project-template. Run: copier copy <this repo> <your project>
+_subdirectory: template
+
+owner_contact:
+  type: str
+  help: >-
+    What is your main agent / front door called? (the one agent that talks to the
+    owner; every other agent sends its questions, cards and results there)
+  default: Hub

@@ -1,0 +1,19 @@
+name: close-outside-prs  # clone-only repo: politely close PRs from anyone who is not the owner or a collaborator
+on:
+  pull_request_target:
+    types: [opened, reopened]
+permissions:
+  pull-requests: write
+jobs:
+  close:
+    if: ${{ !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # No checkout: PR code never runs with this token.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh pr close "$PR" --repo "$REPO" --comment "Thanks for your interest. This repository is clone-only and does not accept outside pull requests (see CONTRIBUTING.md). You're welcome to fork it and adapt it for your own use."

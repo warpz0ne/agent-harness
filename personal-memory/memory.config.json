@@ -1,0 +1,33 @@
+{
+  "_comment": "Data-side configuration: the only place the framework learns where the data layer is. No secrets here.",
+  "data_dir": "data",
+  "owner_label": "the owner",
+  "files": {
+    "facts": "FACTS.jsonl",
+    "document_index": "DOCUMENT_INDEX.jsonl",
+    "nodes": "graph/NODES.jsonl",
+    "edges": "graph/EDGES.jsonl",
+    "deadlines": "DEADLINES.jsonl",
+    "journal": "decisions/JOURNAL.jsonl",
+    "conflicts": "CONFLICTS.md",
+    "conflicts_pending": "conflicts-pending.json",
+    "family": "FAMILY.md",
+    "owner_rules": "OWNER.md",
+    "scan_acknowledged": "SCAN-ACKNOWLEDGED.jsonl"
+  },
+  "pointer_files": [
+    "CLAUDE.md",
+    "framework/adapters/openai.md",
+    "framework/adapters/grok.md",
+    "data/PROCESSES.md"
+  ],
+  "generic_root_files": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "README.md"
+  ],
+  "allowed_email_literals": [],
+  "private_tokens_extra": [],
+  "expect_authority_claim_records": false,
+  "expect_open_items": false
+}

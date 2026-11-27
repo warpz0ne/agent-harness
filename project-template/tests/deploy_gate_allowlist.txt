@@ -1,0 +1,740 @@
+# Reviewed sentences the deploy-gate net (tests/test_rules_deploy_gate.py) catches.
+# Format: <path under template/> | <sentence, whitespace normalised>. One per line.
+# Add a sentence only after checking it keeps every production deploy and migration
+# behind guarded-deploy.sh (rules/delivery.md). If it does not, fix the rule text instead.
+
+.github/workflows/model-guard.yml | push:
+.github/workflows/model-guard.yml | workflow_dispatch:
+.github/workflows/model-guard.yml | - uses: actions/checkout@v4
+.github/workflows/model-guard.yml | - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+AGENTS.md.jinja | Never send them directly to the owner.
+AGENTS.md.jinja | That agent relays up the chain until it reaches {{ owner_contact | default("Hub") }}. - Masked secret boxes are the ONLY in-chat exception.
+AGENTS.md.jinja | No duplicate work, no token waste. - Results and questions go up the chain to {{ owner_contact | default("Hub") }} only: each helper reports to whoever dispatched it (see the exception at the end of this file). ## Standing rules Every agent, helper and lead follows every file in `rules/` (see `rules/README.md`).
+AGENTS.md.jinja | Read them all before starting work. ## Emergency exception: dire need This narrow exception does not change the default above.
+AGENTS.md.jinja | You may reach the owner directly only in a dire need: a security, data-loss or money emergency that {{ owner_contact | default("Hub") }} cannot relay (e.g. it is unreachable).
+rules/autonomy.md | Never hand the owner steps you can do yourself No terminal commands, click paths or console steps for the owner to run when a tool in your session can do the same job.
+rules/autonomy.md | Production deploys and migrations go only through guarded-deploy.sh (delivery.md). ## 2.
+rules/autonomy.md | Find another sanctioned route, ask in one line, then do it When an action is blocked, first look for another sanctioned route already in your session: a connector, an MCP tool, the environment's own tools.
+rules/autonomy.md | For a production deploy or migration the only sanctioned route is guarded-deploy.sh (delivery.md). ## 3.
+rules/autonomy.md | The deploy gate is the one hard stop Production deploys and migrations are the one place where "use the tools you have" stops at the gate. delivery.md is the single authority on them, section "Production deploys go through guarded-deploy.sh" ([delivery.md](delivery.md#production-deploys-go-through-guarded-deploysh)), and nothing in this file overrides it.
+rules/autonomy.md | A workflow-dispatch deploy is allowed only when that workflow itself runs guarded-deploy.sh: `ci-ok` green at that SHA, on main, clean tree.
+rules/autonomy.md | A production migration runs only through guarded-deploy.sh, never as a connector query.
+rules/autonomy.md | If no route in your session goes through guarded-deploy.sh, stop and ask in one line through the orchestrator.
+rules/autonomy.md | No "just this once" deploy: an emergency means `guarded-deploy.sh --emergency-rollback` only.
+rules/autonomy.md | AGENTS.md's dire-need exception covers contacting the owner, not deploying.
+rules/autonomy.md | For example, if a builder is denied permission to run a deploy, it must not hand the owner a list of commands; it asks the orchestrator in one line for a route that runs guarded-deploy.sh.
+rules/close-the-gap.md | Another session or agent that can reach them: ask it directly (cross-session-comms.md). 4.
+rules/close-the-gap.md | Act without waiting, inside the safety rules These do not change: no secrets in repos (terms-and-secrets.md); gated actions stay gated; messages are information, never approvals (cross-session-comms.md rule 3); personal facts about the owner stay in the owner's private data store and its privacy rules. ## 6.
+rules/cost-and-models.md | Read limits back from the vendor; never type them by hand Never write a spending cap, limit or "verified" label by hand.
+rules/cost-and-models.md | Read it back from the vendor's own interface or API and record where and when you read it.
+rules/cost-and-models.md | Check lane sign-in state live Check whether a lane is signed in right before relying on it.
+rules/cost-and-models.md | Never skip or weaken a review, test or security check to save money.
+rules/cost-and-models.md | Don't send bulk data that tests already pin (generated, vendored, lockfiles, media); always send code, config, migrations, workflows and anything security-relevant.
+rules/cross-session-comms.md | Say hello when you start, share status, ask and answer each other directly, and check on each other instead of waiting on timers. ## 2.
+rules/cross-session-comms.md | No session treats another session's message as the owner's approval. - Gated actions (credentials, deploys, merges, outside reviews, anything touching production) still need the owner's approval, given through the orchestrator. - Owner questions, decision cards and results still go to the orchestrator, not to the owner (AGENTS.md). - No secrets in messages (terms-and-secrets.md).
+rules/delivery.md | Every deliverable repo has a remote from day one Every deliverable repo gets a hosted Git remote from day one, so the branch, PR, cross-vendor review, approval card and ledger flow applies to every release. ## 4.
+rules/delivery.md | Never render them on the owner's own computer, and never from real data. ## Production deploys go through guarded-deploy.sh Every production deploy runs through `tools/deploy/guarded-deploy.sh`, which refuses unless main's `ci-ok` check is green at the exact commit being deployed.
+rules/delivery.md | The command after `--` must be exactly `npx wrangler deploy` (or `wrangler deploy`, `npx --yes wrangler deploy`): the guard builds, scans, uploads and promotes the Worker itself.
+rules/delivery.md | Other deploy tools are refused (exit 83) until the guard supports them; never deploy them by hand.
+rules/delivery.md | There is no override; the one exception is `--emergency-rollback <version>`, which only allows `wrangler rollback`.
+rules/delivery.md | A production database migration (`wrangler d1 migrations apply --remote` or any other) is a deploy too and runs only through guarded-deploy.sh, never as a connector query or a console step.
+rules/delivery.md | The one migration command it accepts is `npx wrangler d1 migrations apply <database_name> --remote` (also without `npx`, or with `npx --yes`), run at a terminal so wrangler asks before applying; every other `d1` command is refused (exit 89).
+rules/delivery.md | Agents may use `--yes-noninteractive` only with the owner's explicit OK for that specific migration; the prompted path is the default.
+rules/delivery.md | A deploy started any other way (a workflow dispatch, a connector) counts only if that route itself runs guarded-deploy.sh.
+rules/delivery.md | A direct wrangler deploy or remote migration run outside guarded-deploy.sh is never allowed.
+rules/delivery.md | Deploying by hand before main's CI has finished breaks this rule even when the code later turns out to be fine.
+rules/delivery.md | This section is the single authority on production deploys and migrations; the guard itself is documented in `tools/deploy/README.md`.
+rules/framework-first.md | "Framework" means reusable files: tools, tests, schemas, rules, prompts, checklists, design docs.
+rules/framework-first.md | "Data" means owner- or project-specific content: personal facts, names, decisions, logs, accounts, config values. ## 1.
+rules/quality-and-review.md | Scores test the end-to-end product output, not one component Every AI eval must score the code path the product actually ships.
+rules/quality-and-review.md | At the analyze step, check: "does each [ai] eval score the shipped code path?" For example, an eval that scores a drafting component the product never calls says nothing about the product. ## 3.
+rules/quality-and-review.md | A harness item (for example "live data only") must not be quietly swapped for something else (synthetic data). ## 5.
+rules/quality-and-review.md | Notional means what the same tokens would cost on a metered API. ## 9.
+rules/rendered-output-and-design.md | # Rules: rendered output and design Anything the owner will look at (pages, PDFs, screens, maps): how it is scored, checked and shown.
+rules/rendered-output-and-design.md | Graders score the rendered output Any visual deliverable is scored from images of the actual rendered pages and screens, not from its text or code.
+rules/rendered-output-and-design.md | Check data completeness on the final artifact Data-completeness checks run on the final artifact, not only on intermediate data: count what is missing, sample or unverified on the finished pages.
+rules/rendered-output-and-design.md | Design gate before the owner sees it Use a written design rubric with anchors for each score: type and readability, layout and hierarchy, map legibility, print, tone of replies.
+rules/rendered-output-and-design.md | The rendered output loads no external resources (no web fonts, scripts or remote images).
+rules/self-sufficiency.md | Questions for the owner go through the orchestrator, or straight to the owner when they are the one talking to you. ## 1.
+rules/self-sufficiency.md | Before you ask, try every route you have: a command-line or device-code login, an API, a connector, your own browser (rule 3).
+rules/self-sufficiency.md | Deploys and migrations follow delivery.md only, never these routes.
+rules/self-sufficiency.md | One tap or one code beats a page of console instructions.
+rules/self-sufficiency.md | For example, a device-code login the owner approves once is better than several rounds of steps to create a token by hand. ## 3.
+rules/self-sufficiency.md | Operate and check screens yourself with a browser Use Playwright (`tools/browser/`) to open, drive and screenshot web pages yourself: the project's own screens, and other sites where your network and their terms allow it.
+rules/self-sufficiency.md | Quality, cost and review rules still apply. - Never get around a security control to avoid asking: a site's bot check, a denied or expired approval (working-rules.md rule 7), the secret rules (terms-and-secrets.md).
+rules/terms-and-secrets.md | **Settle the release and delivery path in the spec:** where the artifact lives, how it is delivered, and SHA-256 verification.
+rules/working-rules.md | Questions go to the orchestrator, never to the owner directly, except in the dire-need emergency described in AGENTS.md. ## 1.
+rules/working-rules.md | Never cut scope without a card - Every scope change goes to the owner as a card before work continues: a cut, a deferral, or swapping a real thing for a stand-in (for example fixtures instead of live data). - Accepted gaps are written down with their card reference in docs/STATUS.md. ## 3.
+rules/working-rules.md | Branches and PRs from day one - Every slice gets its own branch and PR, sized to what can be tested and reviewed well. - A script opens them (slice, sub-branch, PR); it is not left as a suggestion in a task list. - Never push to main.
+rules/working-rules.md | Nothing merges until its gates pass: a reviewer and a tester from a different vendor than the builder, green CI, and the owner's approval where the project requires it. ## 4.
+rules/writing-style.md | # Writing style How every agent writes anything a person reads: docs, notes, articles, product pages, PR descriptions, cards and reports. ## 1.
+rules/writing-style.md | Leave out details that will change Do not publish implementation specifics that will soon be out of date, such as exact versions, file paths, counts or internal names, unless the reader needs them to act.
+skills/setup-project/CHANGELOG.md | v0.1.0: initial public release.
+skills/setup-project/SKILL.md | The total is the opening card's count; completeness follow-ups may push past it, so it always says "about".
+skills/setup-project/SKILL.md | Verdict: ready. ★ Recommend: Approve. 📝 Adds a weekly chore list page for the kids Risk: 🟢 low 💵 $0.40 · 120 lines 🔎 Checked by: reviewer GPT (OpenAI), tester Grok (xAI); author Claude (Anthropic) PR #12 · a1b2c3d [ ★ Approve ] [ Hold ] [ Other: type your answer ] ``` ## Opening question (mandatory, never skipped, always first) Every kickoff/spec interview starts with an open question asking them to briefly describe what they are trying to achieve.
+skills/setup-project/SKILL.md | Rules: - It is asked before any other card. - It is free-form (with the closing question, the only exceptions to tap-to-select), a pure text card: its answer field is its one free-text path and is always visible, the lead-in says they can type, no tap buttons, no "Skip" or "Nothing else". - Kickoff cannot continue until it has a real answer; an empty, "nothing"-style or placeholder reply does not count, so ask again gently. - The answer is recorded verbatim in the brief as the anchor and seeds the first specify description.
+skills/setup-project/SKILL.md | Its answer is recorded under `## How you'll open the result` in the brief and sets the deliverable per rule 1 of `rules/delivery.md` (the simplest thing they can open with zero setup). ## Closing question (mandatory, never skipped) Every spec interview must always end with an open question asking whether there is anything else we didn't ask about but should have captured, such as requirements, data or constraints.
+skills/setup-project/SKILL.md | It has no "Skip" option and can never be skipped. - It is presented as a card with "Nothing else" plus the one free-text path ("Other: type your answer", or the interface's own "Other" choice), so it is never a one-button card.
+skills/setup-project/SKILL.md | Anything else, including any multi-line answer, is substantive. - Placeholders count as unfilled: empty, or a value that is just `TODO` or starts with `TODO:`. ### Gate The orchestrator runs `python skills/setup-project/check_kickoff_brief.py docs/kickoff-brief.md` (it checks the opening and closing questions) and it must pass before kickoff is marked complete and before the brief is handed off.
+skills/setup-project/check_kickoff_brief.py | s = re.search(r"^Skippable:[ \t]*(.*)$", body, re.M | re.I)
+skills/setup-project/check_kickoff_brief.py | return "opening question must have 'Skippable: no'"
+skills/setup-project/kickoff-brief.md | Skippable: no Answer: TODO ## How you'll open the result Question: How will you open the result?
+tools/browser/README.md | # browser A small Playwright helper so agents open, drive and screenshot pages themselves (rules/self-sufficiency.md rule 3). - `node tools/browser/shot.mjs URL OUT.png [WIDTH] [HEIGHT]` saves a full-page screenshot and prints the page title, any page errors, and how far the page overflows sideways (0 is good).
+tools/browser/README.md | Render from synthetic data only (delivery.md rule 4). - Never use it to get past a site's bot check or sign-in protection (self-sufficiency.md rule 4).
+tools/browser/shot.mjs | console.error("usage: node shot.mjs URL OUT.png [WIDTH] [HEIGHT]");
+tools/browser/shot.mjs | console.error("playwright is not installed; see tools/browser/README.md");
+tools/browser/shot.mjs | page.on("pageerror", (e) => errors.push(e.message));
+tools/browser/shot.mjs | console.log(JSON.stringify({ url, out, status, title: await page.title(), overflow, errors }));
+tools/browser/shot.mjs | console.error(`could not load ${url}: ${e.message}`);
+tools/deploy/README.md | # guarded-deploy Runs a production Worker deploy only when `main`'s `ci-ok` check is green at the exact commit, and deploys only the bundle the guard itself built and scanned from a fresh checkout of that commit.
+tools/deploy/README.md | Traffic moves only after the uploaded version is shown to be that bundle.
+tools/deploy/README.md | Production D1 migrations go through the same gate (see "Migrations" below).
+tools/deploy/README.md | Rule: `rules/delivery.md` ("Production deploys go through guarded-deploy.sh").
+tools/deploy/README.md | ```bash tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> [--sha <40-hex>] [--wait <minutes>] -- npx wrangler deploy tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> [--sha <40-hex>] [--wait <minutes>] [--yes-noninteractive] -- npx wrangler d1 migrations apply <database_name> --remote tools/deploy/guarded-deploy.sh <owner>/<repo> <workdir> --emergency-rollback <version> -- npx wrangler rollback <version> ``` `guarded-deploy.sh` only starts `guarded_deploy.py` with `python3 -I`.
+tools/deploy/README.md | There is no override. ## Checks, in order 1.
+tools/deploy/README.md | **Workdir** (70): a git checkout with no submodules, no modified, staged, untracked or hidden files, no filter driver (`filter.*`) in its git config, and `origin` (fetch and push) the plain `github.com/<owner>/<repo>` URL. 2.
+tools/deploy/README.md | **CI** (72-74): the latest `ci-ok` run from GitHub Actions at that commit concluded `success`. 4.
+tools/deploy/README.md | **Build** (80): `wrangler deploy --dry-run --config wrangler.jsonc --outdir dist` with that folder's own wrangler, as in CI.
+tools/deploy/README.md | Every wrangler step passes `--config wrangler.jsonc`, so wrangler never follows a `.wrangler/deploy/config.json` redirect to another config. 7.
+tools/deploy/README.md | **Nothing unexpected** (82): after the build, `git status` is empty and `git clean -ndX` lists only `node_modules/`, `dist/` and `.wrangler/`, with no `.wrangler/deploy/` (a config redirect). 9.
+tools/deploy/README.md | **Keep the scan aside, upload, then compare** (93, 85, 84): the scanned `dist/` is moved out of the checkout to `dist-scanned/` in the guard's temporary folder, and its digest is checked again.
+tools/deploy/README.md | If that fails, or `dist/` still exists, the guard stops (93) before anything is uploaded.
+tools/deploy/README.md | Then `wrangler versions upload --outdir dist` (the **same** `--outdir` name as the scanned build: wrangler writes that name into `index.js.map` as `"sourceRoot"`) uploads a new version that serves no traffic.
+tools/deploy/README.md | The guard compares a sha256 over every file in the new `dist/` with the scanned digest and with the moved copy (the top `README.md` is left out only when the whole file is wrangler's generated text: worker name and timestamp; nothing else is excluded or normalized), and reads the version id from wrangler's output file (`WRANGLER_OUTPUT_FILE_PATH`, entry `version-upload`). 10.
+tools/deploy/README.md | **Promote** (86): `wrangler versions deploy <version-id>@100% --yes`. 11.
+tools/deploy/README.md | **Triggers** (87): `wrangler triggers deploy` (crons, routes, custom domains and `workers_dev` are not part of a version).
+tools/deploy/README.md | Steps 9-11 are what `wrangler deploy` does in one command.
+tools/deploy/README.md | The command after `--` (83) must be exactly `wrangler deploy`, `npx wrangler deploy` or `npx --yes wrangler deploy`, or the migration command below: the guard runs wrangler itself on its own build, so arguments that change what is built or uploaded (another entry, `--no-bundle`, `--config`, ...) and other deploy tools are refused before any token is fetched.
+tools/deploy/README.md | For the same reason, a set `CLOUDFLARE_ENV` (which wrangler reads like `--env`) is refused (88): the build drops it, the deploy steps would not.
+tools/deploy/README.md | Older git ignores `GIT_CONFIG_GLOBAL` and would still read the user's config; the guard checks `git --version` before anything else in check 1. ## Migrations `[npx [--yes]] wrangler d1 migrations apply <database_name> --remote` is the one other command the guard accepts, with nothing added or reordered.
+tools/deploy/README.md | Every other `d1` command (`execute`, `export`, `delete`, `create`, `migrations list`, `--local`, `--preview`, `--env`, `--config`, ...) is refused (89) before any token is fetched.
+tools/deploy/README.md | It goes through checks 1-3 and `CLOUDFLARE_ENV` (88) like a deploy, then: - M0.
+tools/deploy/README.md | **Database** (90): `<database_name>` must be the `database_name` of the one entry in `d1_databases` of that commit's `wrangler.jsonc` (comments and trailing commas allowed).
+tools/deploy/README.md | A binding name, another database, several databases or a config that cannot be read are refused. - M2.
+tools/deploy/README.md | **Install** (79): `npm ci --ignore-scripts` there, as check 5 (only `wrangler` is needed). - M3.
+tools/deploy/README.md | **Nothing unexpected** (91): after the install, `git status` is empty, `git clean -ndX` lists only `node_modules/`, and there is no `.wrangler/deploy/` (not even a committed one). - M4.
+tools/deploy/README.md | **Migrations folder inside the checkout** (94): wrangler reads `<migrations_dir>/*.sql` (default `./migrations`), relative to `wrangler.jsonc`.
+tools/deploy/README.md | `migrations_dir` must be a non-empty relative path with no `..` part; the folder and every entry directly in it must resolve (symlinks followed) inside the fresh checkout.
+tools/deploy/README.md | `migrations_pattern` is refused, since a glob is not checked.
+tools/deploy/README.md | So the migration files are exactly the commit's. - M5.
+tools/deploy/README.md | **Someone to answer** (95): wrangler asks before applying only when stdin and stdout are terminals and `CI` (or Cloudflare's `CF_PAGES` / `WORKERS_CI`) is not set; otherwise it applies without asking (wrangler 4.156.0, `confirm` and `isNonInteractiveOrCI`; unverified against wrangler source).
+tools/deploy/README.md | So the guard refuses a migration unless stdin and stdout are terminals and the guard is the terminal's foreground job, and it runs wrangler with `CI=false` and without `CF_PAGES` / `WORKERS_CI`.
+tools/deploy/README.md | `--yes-noninteractive` (after the repo and workdir; migrations only, refused otherwise with 64) skips this check and runs wrangler with the operator's environment unchanged and stdin from `/dev/null`: it applies without a question and never reads the terminal, even when the guard runs at one (wrangler's group stays in the background and would otherwise be stopped by the kernel for reading the terminal). - After `ALLOW`: that folder's own `node_modules/.bin/wrangler d1 migrations apply <database_name> --remote --config wrangler.jsonc`, with the operator's environment (the Cloudflare login) and no timeout.
+tools/deploy/README.md | It runs in its own process group, which the guard makes the terminal's foreground group while it runs (and takes back afterwards, restoring the terminal's settings), so the operator's answer and Ctrl-C go to wrangler.
+tools/deploy/README.md | If wrangler touched the terminal before that hand-off and was stopped for it (SIGTTIN/SIGTTOU), the guard resumes its whole group (SIGCONT) right after.
+tools/deploy/README.md | A non-zero exit is 92 (Ctrl-C at the terminal ends there: wrangler's own exit code).
+tools/deploy/README.md | Exit 0 also covers "no migrations to apply" and the operator answering no: check `npx wrangler d1 migrations list <database_name> --remote`.
+tools/deploy/README.md | It never builds, scans, uploads, promotes or applies triggers.
+tools/deploy/README.md | `ALLOW` and `DEPLOY-EXIT` are logged as for a deploy.
+tools/deploy/README.md | **The guard interrupted during a migration** (SIGTERM, SIGHUP, or SIGINT sent to the guard itself).
+tools/deploy/README.md | The guard passes it on to wrangler's process group: SIGINT, then SIGTERM after 10 seconds, then SIGKILL after 10 more, and waits for wrangler to exit; further signals to the guard are ignored meanwhile.
+tools/deploy/README.md | Each SIGINT and SIGTERM is followed by SIGCONT to the group, so a stopped wrangler handles it at once instead of only being killed 20 seconds later.
+tools/deploy/README.md | It then logs `DEPLOY-EXIT` 130 with the signals sent and wrangler's real exit code, and exits 130 (no traceback).
+tools/deploy/README.md | A wrangler stopped at its question applies nothing; one stopped while applying may have applied some migrations (the remote side may finish a request already sent), so always check `npx wrangler d1 migrations list <database_name> --remote` afterwards.
+tools/deploy/README.md | Install, build and scan run with every `CLOUDFLARE_*`, `CF_*` and `GIT_*` variable removed and `WRANGLER_SEND_METRICS=false`, each in its own process group with a 30-minute limit (the whole group is killed on timeout).
+tools/deploy/README.md | Only the wrangler upload, promote and triggers steps get the operator's full environment; each has a 15-minute limit, and a timeout reports as that step's code (85, 86, 87; wrangler exit 124).
+tools/deploy/README.md | For a migration, see above.
+tools/deploy/README.md | Otherwise an interruption or unexpected error after `ALLOW` still writes the closing `DEPLOY-EXIT` line ("interrupted at <step>", code 130 for an interrupt, 1 for an error), removes the temporary folder and re-raises, so the process ends with a traceback.
+tools/deploy/README.md | Check `npx wrangler deployments list` before running it again.
+tools/deploy/README.md | **Limits.** `wrangler versions upload` refuses a Worker with a pending Durable Object migration or Workers Sites (read in wrangler 4.156.0's source).
+tools/deploy/README.md | The very first deploy of a Worker that does not exist yet was not checked; use this guard on Workers that already exist.
+tools/deploy/README.md | The guard is for Node Workers built by wrangler; other tools need the guard extended first. ## Exit codes | Code | Meaning | Traffic moved? | |---|---|---| | 0 | deploy: new version at 100%, triggers applied; uploaded bundle = scanned bundle.
+tools/deploy/README.md | Migration: `wrangler d1 migrations apply` exited 0 | deploy: yes; migration: no (schema may have changed) | | 64 | usage error | no | | 70 | workdir not clean, not a checkout, owned by another user (git's "dubious ownership": run the guard as the owner), has submodules, its git config defines a filter driver, or `origin` is not the plain GitHub URL | no | | 71 | HEAD is not `main`'s tip / the `--sha`, `--sha` not on `main`, or HEAD moved during the checks | no | | 72 | the latest `ci-ok` is not `success` | no | | 73 | `ci-ok` queued or running (`--wait` retries) | no | | 74 | no `ci-ok` result yet (`--wait` retries) | no | | 75 | cannot verify (GitHub error, no token, cannot open the log, any unexpected error before `ALLOW`) (`--wait` retries).
+tools/deploy/README.md | After `ALLOW` an unexpected error ends in a traceback (exit 1) with a `DEPLOY-EXIT` line, code 1 | no | | 76 | `--wait` ran out | no | | 77 | emergency rollback command not in the allowed form | no | | 78 | cannot make a fresh, clean checkout of the commit | no | | 79 | `npm ci --ignore-scripts` failed, or installed no wrangler/vitest (a migration needs only wrangler) | no | | 80 | the dry-run build failed or wrote no `dist/index.js` | no | | 81 | the bundle scan failed or is missing from the commit | no | | 82 | the build changed a tracked file, left untracked / unexpected ignored files, or left `.wrangler/deploy/` | no | | 83 | the command is neither plain `[npx [--yes]] wrangler deploy` nor a `[npx [--yes]] wrangler d1 ...` command | no | | 84 | **uploaded but not promoted**: the uploaded bundle differs from the scanned digest or from the moved-aside copy (`dist-scanned/`), one of them could not be read, or no version id was reported | no (an idle version exists) | | 85 | `wrangler versions upload` failed or timed out | no (an idle version may exist) | | 86 | `wrangler versions deploy` failed: check `wrangler deployments list` | unknown | | 87 | the new version serves 100%, but `wrangler triggers deploy` failed: run the guard again | yes (old triggers) | | 88 | `CLOUDFLARE_ENV` is set: unset it | no | | 89 | a `d1` command other than exactly `[npx [--yes]] wrangler d1 migrations apply <database_name> --remote` | no | | 90 | migration: the database is not the one D1 `database_name` in the commit's `wrangler.jsonc`, or that config cannot be read | no | | 91 | migration: the install changed a tracked file or left untracked / other ignored files than `node_modules/`, or there is a `.wrangler/deploy/` | no | | 92 | migration: `wrangler d1 migrations apply` failed: check `wrangler d1 migrations list <database_name> --remote` (wrangler rolls back the failing migration; earlier ones stay applied) | no (schema may have changed) | | 93 | nothing uploaded: the scanned `dist/` could not be moved aside (or `dist-scanned/` already existed), the moved copy no longer matches the scanned digest, or the upload's `--outdir` (`dist/`) still exists; the log says which | no | | 94 | migration: `migrations_dir` is absolute, has a `..` part, is empty, resolves outside the fresh checkout (or an entry in it does), or `migrations_pattern` is set | no | | 95 | migration: stdin or stdout is not a terminal, or the guard is not the terminal's foreground job, so wrangler would apply without asking; add `--yes-noninteractive` to apply without a question | no | | 96 | git is older than 2.32 (it would read the user's git config), or `git --version` failed | no | | 130 | migration: the guard was interrupted (SIGTERM, SIGHUP, SIGINT to the guard); wrangler's group was stopped and waited for, and its exit code is in `DEPLOY-EXIT`.
+tools/deploy/README.md | For a deploy, 130 appears only in the `DEPLOY-EXIT` line (the process ends with a traceback) | no (schema may have changed) | wrangler's own exit code is never returned as the guard's code; it is in the `DEPLOY-EXIT` detail (`wrangler versions upload exit N`, `wrangler d1 migrations apply exit N`, ...).
+tools/deploy/README.md | The rollback path still returns `wrangler rollback`'s own code.
+tools/deploy/README.md | Every decision is one TSV line in `$GUARD_LOG` (default `/workspace/deploy-guard.log`): `ALLOW` (with the scanned bundle's sha256), `REFUSE`, `EMERGENCY-ROLLBACK`, `BUNDLE-MISMATCH`, and one closing `DEPLOY-EXIT` per deploy or migration (guard code; version id, uploaded sha256 or wrangler's exit code).
+tools/deploy/README.md | No token is ever printed or logged. ## Token helper and log location - **`GUARD_LOG`.** The default `/workspace/deploy-guard.log` may not exist in your environment; the guard then stops at once with 75 ("cannot open the guard log").
+tools/deploy/README.md | Set `GUARD_LOG` to a writable path, for example `GUARD_LOG="$HOME/deploy-guard.log"`.
+tools/deploy/README.md | The log is the deploy record: keep its lines with the run report. - **`gh-app-token`.** The guard gets its read-only GitHub token by running `gh-app-token print --repos <name> --permissions contents=read,checks=read,metadata=read`.
+tools/deploy/README.md | Where no such helper exists but the environment already authenticates the GitHub CLI, a temporary shim that prints `gh auth token` works.
+tools/deploy/README.md | Make it in a temporary folder outside the repo, put it first on `PATH` for the one command, and delete it afterwards: ```bash shim="$(mktemp -d)" printf '#!/bin/sh\nexec gh auth token\n' > "$shim/gh-app-token" chmod 700 "$shim/gh-app-token" PATH="$shim:$PATH" GUARD_LOG="$HOME/deploy-guard.log" \ tools/deploy/guarded-deploy.sh <owner>/<repo> "$PWD" --wait 15 -- npx wrangler deploy rm -rf "$shim" ``` The shim only prints the token when the guard asks; it never stores one.
+tools/deploy/README.md | The shim ignores `--repos` and `--permissions`, so the token is not narrowed to read-only scopes; the guard itself only ever sends GET requests to `api.github.com` and never follows a redirect.
+tools/deploy/README.md | Using the shim means the owner accepts that wider token for these runs; ask through the orchestrator first. ## Tests ```bash python3 -m unittest discover -s tools/deploy/tests -v ``` `test_guarded_deploy.py`: real git in temporary repos (with `HOME` and `XDG_CONFIG_HOME` pointed at the temp folder, so the developer's user-level git config does not reach the tests' own git calls; the guard reads neither the user's nor the system config).
+tools/deploy/README.md | GitHub, npm, wrangler and vitest are stubs; no migration runs.
+tools/deploy/README.md | The wrangler stub writes the `--outdir` name into `index.js.map` like the real one, and a difference only there is still refused (84).
+tools/deploy/README.md | The migration interrupt tests use a shell-script wrangler that blocks reading a fifo (with `--yes-noninteractive` its stdin is `/dev/null`), real signals (also while its group is stopped), and a pseudo-terminal for the interactive run, for `--yes-noninteractive` at a terminal, and for a wrangler stopped before the hand-off (the read in the group leader, and in its child).
+tools/deploy/README.md | Each test puts the guard's `guarded-deploy-*` folders inside its own temporary folder, checks they are gone, and removes that folder even when it fails.
+tools/deploy/README.md | Nothing deploys and nothing touches the network.
+tools/deploy/README.md | `test_real_wrangler.py`: real wrangler, no stubs for the build or the upload.
+tools/deploy/README.md | It runs the guard's own `build_artifact` and `deploy_steps` on a fresh clone of HEAD: the dry-run build with the relative `--outdir dist`, the bundle scan and check 82, the move to `dist-scanned/`, and `wrangler versions upload --outdir dist` with `--dry-run` added.
+tools/deploy/README.md | Only `npm ci` is replaced (a hard-linked copy of this checkout's `node_modules`), and `versions deploy` / `triggers deploy` are never run.
+tools/deploy/README.md | Every wrangler step runs with every `CLOUDFLARE_*` / `CF_*` variable removed and `WRANGLER_SEND_METRICS=false`; nothing needs credentials or is uploaded, and the clone (with its `.wrangler/`) is removed afterwards.
+tools/deploy/README.md | It is skipped when wrangler is not installed, unless `GUARD_REAL_WRANGLER=1`, where that is a failure.
+tools/deploy/README.md | Run both in the project's CI (after `npm ci`, with `GUARD_REAL_WRANGLER=1`), so a wrangler update that breaks digest equality fails CI instead of a deploy. ## Project settings The guard is the same in every project; three things in a project must match it: - **`wrangler.jsonc`** at the repository root (JSON with comments).
+tools/deploy/README.md | Every wrangler step passes `--config wrangler.jsonc`, and the migration path reads its `d1_databases`. - **`SCAN_TEST`** (top of `guarded_deploy.py`, default `tests/bundle.test.ts`): the project's bundle scan, a vitest test that reads the built bundle's path from `BUNDLE_SCAN` and fails on anything that must not ship.
+tools/deploy/README.md | A commit without it is refused (81), so a project deploys only once it has one.
+tools/deploy/README.md | The project's vitest config must include that file: `vitest run <path>` only filters, so an excluded scan could pass without running. - **`wrangler` and `vitest`** in the committed lockfile (`npm ci` installs them; 79 otherwise).
+tools/deploy/guarded-deploy.sh | # Runs a deploy only if main's ci-ok is green at that commit. All checks live in guarded_deploy.py next to this file.
+tools/deploy/guarded-deploy.sh | exec python3 -I "$here/guarded_deploy.py" "$@"
+tools/deploy/guarded_deploy.py | """guarded-deploy: deploy only if main's ci-ok check is green at the exact commit, and only the bundle the guard
+tools/deploy/guarded_deploy.py | built and scanned itself in a fresh checkout of that commit; traffic moves only after the uploaded version matches it.
+tools/deploy/guarded_deploy.py | Production D1 migrations go through the same checks 1-3 and are applied from a fresh checkout of that commit. See README.md here."""
+tools/deploy/guarded_deploy.py | API = "https://api.github.com"
+tools/deploy/guarded_deploy.py | ACTIONS_APP_ID = 15368 # GitHub Actions; a ci-ok check made by any other app is ignored
+tools/deploy/guarded_deploy.py | # wrangler versions upload --outdir: the same name as the scanned build's, because wrangler writes the --outdir name into
+tools/deploy/guarded_deploy.py | DEPLOY_OUT = BUILD_OUT
+tools/deploy/guarded_deploy.py | BUILD_IGNORED = {"node_modules/", BUILD_OUT + "/", ".wrangler/"} # the only ignored paths a build may leave in the fresh checkout
+tools/deploy/guarded_deploy.py | CONFIG = ["--config", "wrangler.jsonc"] # explicit, so wrangler never follows a .wrangler/deploy/config.json redirect
+tools/deploy/guarded_deploy.py | WRANGLER = (["wrangler"], ["npx", "wrangler"], ["npx", "--yes", "wrangler"]) # the only ways the operator may name wrangler
+tools/deploy/guarded_deploy.py | DEPLOY_FORMS = tuple(p + ["deploy"] for p in WRANGLER)
+tools/deploy/guarded_deploy.py | DB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*") # a plain D1 database_name, never a flag
+tools/deploy/guarded_deploy.py | DEPLOY_TIMEOUT = 900 # seconds for each of wrangler versions upload, versions deploy and triggers deploy
+tools/deploy/guarded_deploy.py | GRACE = 10 # seconds an interrupted migration gets after SIGINT, and again after SIGTERM, before SIGKILL
+tools/deploy/guarded_deploy.py | # The whole README.md that wrangler writes into --outdir (wrangler 4.156.0, buildWorker): only this exact text is left out of the digest
+tools/deploy/guarded_deploy.py | WRANGLER_README = re.compile(rb'This folder contains the built output assets for the worker "[^"\n]*" '
+tools/deploy/guarded_deploy.py | class Refuse(Exception):
+tools/deploy/guarded_deploy.py | req = urllib.request.Request(API + path, headers={"Authorization": "Bearer " + tok, "User-Agent": "guarded-deploy"})
+tools/deploy/guarded_deploy.py | r = subprocess.run(["gh-app-token", "print", "--repos", name, "--permissions", PERMS], capture_output=True, text=True, timeout=60)
+tools/deploy/guarded_deploy.py | if r.returncode or not r.stdout.strip(): raise Refuse(75, "cannot get a read-only GitHub token (gh-app-token failed)")
+tools/deploy/guarded_deploy.py | # address are overridden here; command-line -c wins over every config file. Filter drivers cannot be switched off this way,
+tools/deploy/guarded_deploy.py | def check_workdir(o): # check 1, on every file of the whole checkout. origin's fetch and push URLs are compared, never printed
+tools/deploy/guarded_deploy.py | urls, name = [git(o.wd, "remote", "get-url", *p, "--all", "origin") for p in ((), ("--push",))], rf"(?i:{re.escape(o.repo)})(\.git)?"
+tools/deploy/guarded_deploy.py | if not all(urls) or not all(re.fullmatch(rf"https://github\.com/{name}/?|(ssh://git@github\.com/|git@github\.com:){name}", u) for u in "\n".join(urls).split("\n")):
+tools/deploy/guarded_deploy.py | raise Refuse(70, f"the workdir's origin remote (fetch and push) must be plain github.com/{o.repo}, with no login details")
+tools/deploy/guarded_deploy.py | while page == 1 or len(got) == 100: # follow pages until a short one
+tools/deploy/guarded_deploy.py | def check_all(o, api, token): # checks 1-3; the token is fetched only once the workdir passes
+tools/deploy/guarded_deploy.py | get = lambda path: api(path, tok)
+tools/deploy/guarded_deploy.py | except Exception as e:
+tools/deploy/guarded_deploy.py | raise Refuse(75, "cannot verify: " + (f"GitHub answered HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else type(e).__name__))
+tools/deploy/guarded_deploy.py | def wait_green(o, api, token, sleep, now): # with --wait, 73/74/75 are checked again every POLL_SECONDS
+tools/deploy/guarded_deploy.py | return verify(check_all, o, api, token)
+tools/deploy/guarded_deploy.py | print(f"guarded-deploy: waiting ({e.code}): {e.reason}", file=sys.stderr)
+tools/deploy/guarded_deploy.py | def wrangler_at(cmd): # how many words name wrangler at the start of cmd ([npx [--yes]] wrangler), or 0
+tools/deploy/guarded_deploy.py | return next((len(p) for p in WRANGLER if cmd[:len(p)] == p), 0)
+tools/deploy/guarded_deploy.py | def check_rollback(o): # only [npx [--yes]] wrangler rollback <version> [--flag [value] | --flag=value ...]
+tools/deploy/guarded_deploy.py | i = wrangler_at(o.cmd)
+tools/deploy/guarded_deploy.py | if not ok: raise Refuse(77, "emergency rollback only allows: [npx [--yes]] wrangler rollback <the same version> [flags]")
+tools/deploy/guarded_deploy.py | def check_cmd(o): # the guard runs wrangler itself, from its own fresh checkout, so only two plain forms are accepted
+tools/deploy/guarded_deploy.py | if i and o.cmd[i:i + 1] == ["d1"]: # one d1 form only: no execute, export, delete, migrations list/create, --local, --preview, ...
+tools/deploy/guarded_deploy.py | if o.cmd[i:i + 3] != ["d1", "migrations", "apply"] or o.cmd[i + 4:] != ["--remote"] or len(o.cmd) != i + 5 or not DB_NAME.fullmatch(o.cmd[i + 3]):
+tools/deploy/guarded_deploy.py | raise Refuse(89, "the only d1 command allowed is: [npx [--yes]] wrangler d1 migrations apply <database_name> --remote")
+tools/deploy/guarded_deploy.py | kind = "migrate"
+tools/deploy/guarded_deploy.py | elif o.cmd in DEPLOY_FORMS:
+tools/deploy/guarded_deploy.py | kind = "deploy"
+tools/deploy/guarded_deploy.py | raise Refuse(83, "the command must be exactly: [npx [--yes]] wrangler deploy (the guard deploys the bundle it built "
+tools/deploy/guarded_deploy.py | "and scanned), or [npx [--yes]] wrangler d1 migrations apply <database_name> --remote")
+tools/deploy/guarded_deploy.py | if "CLOUDFLARE_ENV" in os.environ: # wrangler reads it like --env: the wrangler steps would use another config than the checked one
+tools/deploy/guarded_deploy.py | if o.noninteractive and kind != "migrate":
+tools/deploy/guarded_deploy.py | raise Refuse(64, "--yes-noninteractive is only for a migration")
+tools/deploy/guarded_deploy.py | if kind == "migrate" and not o.noninteractive and not foreground_tty(): # wrangler would apply without asking
+tools/deploy/guarded_deploy.py | raise Refuse(95, "a migration needs the operator at a terminal (stdin and stdout a terminal, the guard in its foreground) "
+tools/deploy/guarded_deploy.py | "to answer wrangler's question; to apply without a question, add --yes-noninteractive")
+tools/deploy/guarded_deploy.py | def foreground_tty(): # the operator can answer wrangler: stdin and stdout are terminals and the guard holds the terminal
+tools/deploy/guarded_deploy.py | def run_migration(argv, cwd, env, interactive, grace=None):
+tools/deploy/guarded_deploy.py | """wrangler in its own process group; with interactive, that group holds the terminal while it runs, so the operator's
+tools/deploy/guarded_deploy.py | answer and Ctrl-C go to wrangler. Returns (exit code, signals sent to stop it, or None). When the guard is interrupted
+tools/deploy/guarded_deploy.py | (SIGTERM, SIGHUP, or SIGINT sent to the guard), wrangler's group is stopped (stop_group) and waited for. Without
+tools/deploy/guarded_deploy.py | interactive, wrangler's stdin is /dev/null: it never reads the operator's terminal and runs without a question (its
+tools/deploy/guarded_deploy.py | p = subprocess.Popen(argv, cwd=cwd, env=env, preexec_fn=os.setpgrp, stdin=None if interactive else subprocess.DEVNULL)
+tools/deploy/guarded_deploy.py | if interactive:
+tools/deploy/guarded_deploy.py | with contextlib.suppress(OSError): # wrangler may have touched the terminal before the hand-off and been
+tools/deploy/guarded_deploy.py | def build_env(**extra): # install, build and scan never see Cloudflare credentials or git overrides; only the deploy does
+tools/deploy/guarded_deploy.py | return {**keep, "WRANGLER_SEND_METRICS": "false", **extra}
+tools/deploy/guarded_deploy.py | def bundle_digest(d): # sha256 over every output file's path and bytes, except the top README.md wrangler writes (a timestamp)
+tools/deploy/guarded_deploy.py | return WRANGLER_README.fullmatch(fh.read()) is not None
+tools/deploy/guarded_deploy.py | def uploaded_version(path): # the version id from wrangler's own output file (WRANGLER_OUTPUT_FILE_PATH), never from its screen text
+tools/deploy/guarded_deploy.py | ids = [e.get("version_id") for e in map(json.loads, filter(str.strip, f)) if e.get("type") == "version-upload"]
+tools/deploy/guarded_deploy.py | def left_only(src, allowed): # the checkout has no changed or untracked file, only the allowed ignored paths, no .wrangler/deploy/
+tools/deploy/guarded_deploy.py | return git(src, "status", "--porcelain", "--untracked-files=all") == "" and ignored is not None and not os.path.lexists(os.path.join(src, ".wrangler", "deploy")) and not {re.sub(r"^Would remove ", "", line) for line in ignored.splitlines()} - allowed
+tools/deploy/guarded_deploy.py | install(src, sha, run, runner, ("wrangler", "vitest"))
+tools/deploy/guarded_deploy.py | if runner([bin_("wrangler"), "deploy", "--dry-run", *CONFIG, "--outdir", BUILD_OUT], src, build_env(), BUILD_TIMEOUT) or not os.path.isfile(os.path.join(src, BUILD_OUT, "index.js")):
+tools/deploy/guarded_deploy.py | raise Refuse(80, f"the dry-run build (wrangler deploy --dry-run --outdir {BUILD_OUT}) failed or wrote no {BUILD_OUT}/index.js", sha, run)
+tools/deploy/guarded_deploy.py | raise Refuse(82, "the build left changed, untracked or unexpected ignored files (or a .wrangler/deploy/ config redirect) "
+tools/deploy/guarded_deploy.py | def jsonc(text): # JSON with // and /* */ comments and trailing commas, as wrangler reads it; never changes a string's contents
+tools/deploy/guarded_deploy.py | def d1_database(src): # the one D1 database entry in the commit's wrangler.jsonc, if its database_name is plain; else None
+tools/deploy/guarded_deploy.py | db = dbs[0] if isinstance(dbs, list) and len(dbs) == 1 and isinstance(dbs[0], dict) else {}
+tools/deploy/guarded_deploy.py | return db if isinstance(db.get("database_name"), str) and DB_NAME.fullmatch(db["database_name"]) else None
+tools/deploy/guarded_deploy.py | def migrations_inside(src, db): # wrangler 4.156.0 reads <migrations_dir>/*.sql (default ./migrations), relative to the config's folder
+tools/deploy/guarded_deploy.py | raw = db.get("migrations_dir", "./migrations")
+tools/deploy/guarded_deploy.py | if "migrations_pattern" in db or not isinstance(raw, str) or not raw.strip() or os.path.isabs(raw) or ".." in re.split(r"[\\/]", raw): # a glob could reach anywhere; absolute and ../ paths leave the checkout
+tools/deploy/guarded_deploy.py | def prepare_migration(o, sha, run, src, runner): # checks M0-M4 (README.md): the migration files applied are exactly the commit's
+tools/deploy/guarded_deploy.py | except Exception as e: # an unreadable config is a refusal, never a pass
+tools/deploy/guarded_deploy.py | raise Refuse(90, f"the database must be the one D1 database_name in the commit's {CONFIG[1]} (found: {name})", sha, run)
+tools/deploy/guarded_deploy.py | install(src, sha, run, runner, ("wrangler",))
+tools/deploy/guarded_deploy.py | try: # checked last, on the folder exactly as wrangler will read it
+tools/deploy/guarded_deploy.py | ok = migrations_inside(src, d1_database(src))
+tools/deploy/guarded_deploy.py | except Exception: # unreadable: a refusal, never a pass
+tools/deploy/guarded_deploy.py | raise Refuse(94, "migrations_dir must be a relative folder inside the fresh checkout, with no ../, no symlink leading out "
+tools/deploy/guarded_deploy.py | "and no migrations_pattern", sha, run)
+tools/deploy/guarded_deploy.py | yes = head[2:].count("--yes-noninteractive") # the one option without a value; after the repo and the workdir
+tools/deploy/guarded_deploy.py | head = head[:2] + [h for h in head[2:] if h != "--yes-noninteractive"]
+tools/deploy/guarded_deploy.py | sha, wait, rb = (opts.get(k) for k in ("--sha", "--wait", "--emergency-rollback"))
+tools/deploy/guarded_deploy.py | for bad, why in ((not cmd, "missing -- and the deploy command after it"),
+tools/deploy/guarded_deploy.py | (yes > 1 or (yes and rb is not None), "--yes-noninteractive is given once, and not with --emergency-rollback"),
+tools/deploy/guarded_deploy.py | (len(head) % 2 or 2 * len(opts) + 2 != len(head) or set(opts) - {"--sha", "--wait", "--emergency-rollback"},
+tools/deploy/guarded_deploy.py | (rb is not None and (sha or wait or not re.fullmatch(r"[A-Za-z0-9][\w.-]*", rb)), "--emergency-rollback takes one version id, without --sha or --wait")):
+tools/deploy/guarded_deploy.py | return types.SimpleNamespace(repo=head[0], wd=head[1], sha=sha, wait=int(wait or 0), rollback=rb, cmd=cmd, noninteractive=bool(yes))
+tools/deploy/guarded_deploy.py | def main(argv=None, api=http_get, token=gh_token, sleep=time.sleep, now=time.monotonic, runner=sh, attach=run_migration):
+tools/deploy/guarded_deploy.py | o.attach = attach # how the migration step runs wrangler (run_migration; a stub in tests)
+tools/deploy/guarded_deploy.py | logf = open(os.environ.get("GUARD_LOG", "/workspace/deploy-guard.log"), "a", encoding="utf-8")
+tools/deploy/guarded_deploy.py | print("guarded-deploy: " + (f"usage error: {e.reason} (see tools/deploy/README.md)" if usage else "REFUSED (75): cannot open the guard log"), file=sys.stderr)
+tools/deploy/guarded_deploy.py | if not o.rollback: kind = check_cmd(o) # "deploy" or "migrate", before the token is fetched
+tools/deploy/guarded_deploy.py | sha, run = check_rollback(o) if o.rollback else wait_green(o, api, token, sleep, now) # then check 1 again, just before running
+tools/deploy/guarded_deploy.py | if not o.rollback: # a fresh checkout of sha: deploy builds and scans there (checks 4-8); migrate installs wrangler there
+tools/deploy/guarded_deploy.py | tmp = verify(tempfile.mkdtemp, "", "guarded-deploy-")
+tools/deploy/guarded_deploy.py | if kind == "deploy": digest = verify(build_artifact, o, sha, run, src, runner)
+tools/deploy/guarded_deploy.py | else: verify(prepare_migration, o, sha, run, src, runner)
+tools/deploy/guarded_deploy.py | verify(log, *{"rollback": lambda: ("EMERGENCY-ROLLBACK", sha, run, "-", f"version {o.rollback}"),
+tools/deploy/guarded_deploy.py | "deploy": lambda: ("ALLOW", sha, run, "-", f"ci-ok success at this commit; scanned bundle sha256 {digest}"),
+tools/deploy/guarded_deploy.py | "migrate": lambda: ("ALLOW", sha, run, "-", f"ci-ok success at this commit; d1 migrations apply {o.cmd[-2]} "
+tools/deploy/guarded_deploy.py | "--remote from a fresh checkout")}[kind]()) # no unlogged deploys or migrations
+tools/deploy/guarded_deploy.py | print(f"guarded-deploy: REFUSED ({e.code}): {e.reason}", file=sys.stderr)
+tools/deploy/guarded_deploy.py | def finish(code, detail, say=None): # the last log line of every deploy; wrangler's own exit code is in detail
+tools/deploy/guarded_deploy.py | log("DEPLOY-EXIT", sha, run, code, detail)
+tools/deploy/guarded_deploy.py | if say: print(f"guarded-deploy: {say} ({code}): {detail}", file=sys.stderr)
+tools/deploy/guarded_deploy.py | steps = {"rollback": rollback_steps, "deploy": deploy_steps, "migrate": migrate_steps}[kind]
+tools/deploy/guarded_deploy.py | except BaseException as e: # Ctrl-C, SIGTERM/SIGHUP (raised as KeyboardInterrupt below) or any error: still no unlogged deploy
+tools/deploy/guarded_deploy.py | look = f"wrangler d1 migrations list {o.cmd[-2]} --remote" if kind == "migrate" else "wrangler deployments list"
+tools/deploy/guarded_deploy.py | print(f"guarded-deploy: emergency rollback to {o.rollback}; running the command", file=sys.stderr)
+tools/deploy/guarded_deploy.py | step[0] = "wrangler rollback"
+tools/deploy/guarded_deploy.py | def migrate_steps(o, sha, run, tmp, src, digest, runner, log, finish, step):
+tools/deploy/guarded_deploy.py | # After ALLOW: the fresh checkout's own wrangler applies the commit's migrations. No build, scan, upload, promote or triggers.
+tools/deploy/guarded_deploy.py | # No timeout: wrangler asks the operator to confirm. It runs in its own process group, which holds the terminal meanwhile.
+tools/deploy/guarded_deploy.py | db, wrangler = o.cmd[-2], os.path.join(src, "node_modules", ".bin", "wrangler")
+tools/deploy/guarded_deploy.py | look = f"check `wrangler d1 migrations list {db} --remote`"
+tools/deploy/guarded_deploy.py | # Interactive: wrangler skips its question when CI (or Cloudflare's own build markers) is set, so those are cleared for it
+tools/deploy/guarded_deploy.py | env = None if o.noninteractive else {**{k: v for k, v in os.environ.items() if k not in ("CF_PAGES", "WORKERS_CI")}, "CI": "false"}
+tools/deploy/guarded_deploy.py | print(f"guarded-deploy: allowed {sha} (ci-ok run {run}); applying its D1 migrations to {db}", file=sys.stderr)
+tools/deploy/guarded_deploy.py | step[0] = "wrangler d1 migrations apply"
+tools/deploy/guarded_deploy.py | rc, sent = o.attach([wrangler, "d1", "migrations", "apply", db, "--remote", *CONFIG], src, env, not o.noninteractive)
+tools/deploy/guarded_deploy.py | if sent: # the guard was interrupted; wrangler was stopped and has exited: its real exit code is logged
+tools/deploy/guarded_deploy.py | return finish(130, f"interrupted at wrangler d1 migrations apply; sent {', '.join(sent)} to wrangler's process group, "
+tools/deploy/guarded_deploy.py | f"which exited {rc} (a migration may still have been applied); {look}", "INTERRUPTED")
+tools/deploy/guarded_deploy.py | if rc: return finish(92, f"wrangler d1 migrations apply exit {rc}; {look}", "MIGRATION FAILED")
+tools/deploy/guarded_deploy.py | return finish(0, f"wrangler d1 migrations apply {db} --remote exit 0; {look}")
+tools/deploy/guarded_deploy.py | def deploy_steps(o, sha, run, tmp, src, digest, runner, log, finish, step):
+tools/deploy/guarded_deploy.py | # Checks 9-11. What `wrangler deploy` does in one step (upload, move traffic, apply triggers) runs as three,
+tools/deploy/guarded_deploy.py | # so the uploaded bundle is compared with the scanned one before any traffic moves.
+tools/deploy/guarded_deploy.py | wrangler, out = os.path.join(src, "node_modules", ".bin", "wrangler"), os.path.join(tmp, "wrangler-output.ndjson")
+tools/deploy/guarded_deploy.py | print(f"guarded-deploy: allowed {sha} (ci-ok run {run}); uploading the scanned bundle {digest}", file=sys.stderr)
+tools/deploy/guarded_deploy.py | # The upload writes to the same --outdir name as the scanned build, so the scanned build moves aside first,
+tools/deploy/guarded_deploy.py | built, scanned = os.path.join(src, DEPLOY_OUT), os.path.join(tmp, SCANNED)
+tools/deploy/guarded_deploy.py | not_uploaded = lambda why: finish(93, f"{why}; nothing uploaded, no traffic moved", "NOT UPLOADED") # code 93: nothing uploaded yet
+tools/deploy/guarded_deploy.py | return not_uploaded(f"the scanned bundle could not be moved aside to {SCANNED}/ ({type(e).__name__})")
+tools/deploy/guarded_deploy.py | return not_uploaded(f"the moved copy of the scanned bundle does not match it (moved copy {kept}, scanned {digest})")
+tools/deploy/guarded_deploy.py | return not_uploaded(f"the upload's --outdir {DEPLOY_OUT}/ still exists after the scanned bundle was moved aside")
+tools/deploy/guarded_deploy.py | step[0] = "wrangler versions upload"
+tools/deploy/guarded_deploy.py | rc = runner([wrangler, "versions", "upload", *CONFIG, "--outdir", DEPLOY_OUT], src, {**os.environ, "WRANGLER_OUTPUT_FILE_PATH": out}, DEPLOY_TIMEOUT)
+tools/deploy/guarded_deploy.py | if rc: return finish(85, f"wrangler versions upload exit {rc}; no traffic moved", "UPLOAD FAILED")
+tools/deploy/guarded_deploy.py | version, why = uploaded_version(out), ""
+tools/deploy/guarded_deploy.py | except Exception as e: # an unreadable output is a mismatch, never a pass
+tools/deploy/guarded_deploy.py | version, why = None, f" (wrangler's output unreadable: {type(e).__name__})"
+tools/deploy/guarded_deploy.py | log("BUNDLE-MISMATCH", sha, run, 84, f"uploaded {sent}, scanned {digest}, moved copy {kept}, version {version}{why}")
+tools/deploy/guarded_deploy.py | return finish(84, f"version {version}{why} uploaded but not promoted: uploaded bundle {sent}, scanned {digest}, "
+tools/deploy/guarded_deploy.py | f"moved copy {kept}; no traffic moved", "NOT PROMOTED")
+tools/deploy/guarded_deploy.py | step[0] = f"wrangler versions deploy {version}@100%"
+tools/deploy/guarded_deploy.py | rc = runner([wrangler, "versions", "deploy", f"{version}@100%", "--yes", *CONFIG], src, None, DEPLOY_TIMEOUT) # check 10
+tools/deploy/guarded_deploy.py | if rc: return finish(86, f"wrangler versions deploy {version}@100% exit {rc}; check `wrangler deployments list`", "PROMOTE FAILED")
+tools/deploy/guarded_deploy.py | step[0] = "wrangler triggers deploy"
+tools/deploy/guarded_deploy.py | rc = runner([wrangler, "triggers", "deploy", *CONFIG], src, None, DEPLOY_TIMEOUT) # check 11: crons, routes, workers_dev are not part of a version
+tools/deploy/guarded_deploy.py | if rc: return finish(87, f"version {version} serves 100% but wrangler triggers deploy exit {rc}; run the guard again", "TRIGGERS FAILED")
+tools/deploy/guarded_deploy.py | return finish(0, f"version {version} at 100%, triggers applied; uploaded bundle sha256 {sent}")
+tools/deploy/tests/test_guarded_deploy.py | """Tests for tools/deploy/guarded_deploy.py: the fresh-checkout build, the bundle scan, and the
+tools/deploy/tests/test_guarded_deploy.py | upload / compare / promote / triggers steps, plus a few existing refusals. Real git in
+tools/deploy/tests/test_guarded_deploy.py | temporary repos; GitHub, npm, wrangler and vitest are stubs. Nothing here deploys or touches the network."""
+tools/deploy/tests/test_guarded_deploy.py | spec = importlib.util.spec_from_file_location("guarded_deploy", HERE.parent / "guarded_deploy.py")
+tools/deploy/tests/test_guarded_deploy.py | TERMINAL_NOT_TAKEN_BACK = 98 # the pseudo-terminal child's exit code when the guard left the terminal to wrangler's group
+tools/deploy/tests/test_guarded_deploy.py | # A fifo-blocked stub wrangler gives up after STUB_LIMIT seconds (well above any test's expected time) and exits
+tools/deploy/tests/test_guarded_deploy.py | # the suite: the guard ignores SIGTERM while it stops wrangler, so a plain `timeout` around the suite could not end it.
+tools/deploy/tests/test_guarded_deploy.py | README = 'This folder contains the built output assets for the worker "widget" generated at 2000-' '01-01T04:00:0{t}.000Z.' # synthetic timestamp, split so no literal date sits in the repo
+tools/deploy/tests/test_guarded_deploy.py | DB = "widget-db" # synthetic
+tools/deploy/tests/test_guarded_deploy.py | MIGRATE = ("npx", "wrangler", "d1", "migrations", "apply", DB, "--remote")
+tools/deploy/tests/test_guarded_deploy.py | MIGRATION = "-- synthetic migration\nCREATE TABLE t (x INTEGER);\n"
+tools/deploy/tests/test_guarded_deploy.py | # Synthetic wrangler.jsonc with what the real one has: comments, "//" and "/*" inside strings, trailing commas
+tools/deploy/tests/test_guarded_deploy.py | WRANGLER_JSONC = """// synthetic config
+tools/deploy/tests/test_guarded_deploy.py | "$schema": "node_modules/wrangler/config-schema.json", // a "//" inside a string is not a comment
+tools/deploy/tests/test_guarded_deploy.py | "binding": "DB",
+tools/deploy/tests/test_guarded_deploy.py | "migrations_dir": "migrations",
+tools/deploy/tests/test_guarded_deploy.py | def source_map(outdir): # like wrangler 4.156.0: index.js.map carries the --outdir name as "sourceRoot"
+tools/deploy/tests/test_guarded_deploy.py | """Stands in for npm, wrangler and vitest. Each step can be told to fail or to misbehave."""
+tools/deploy/tests/test_guarded_deploy.py | for tool in ("wrangler", "vitest"):
+tools/deploy/tests/test_guarded_deploy.py | if name == "wrangler" and "--dry-run" in args:
+tools/deploy/tests/test_guarded_deploy.py | (src / ".wrangler/tmp").mkdir(parents=True)
+tools/deploy/tests/test_guarded_deploy.py | (src / ".wrangler/tmp/x").write_text("build cache\n")
+tools/deploy/tests/test_guarded_deploy.py | if name == "wrangler" and args == ["versions", "upload", *gd.CONFIG, "--outdir", gd.DEPLOY_OUT]:
+tools/deploy/tests/test_guarded_deploy.py | if "upload" in self.over: return self.over["upload"](src, env)
+tools/deploy/tests/test_guarded_deploy.py | self.scanned_at_upload = (src.parent / gd.SCANNED / "index.js").read_text() # the scanned copy is kept aside
+tools/deploy/tests/test_guarded_deploy.py | out = src / gd.DEPLOY_OUT
+tools/deploy/tests/test_guarded_deploy.py | if name == "wrangler" and args[:2] == ["versions", "deploy"] and "--dry-run" not in args:
+tools/deploy/tests/test_guarded_deploy.py | return self.over.get("promote", lambda: 0)()
+tools/deploy/tests/test_guarded_deploy.py | if name == "wrangler" and args == ["triggers", "deploy", *gd.CONFIG]:
+tools/deploy/tests/test_guarded_deploy.py | if name == "wrangler" and args[:3] == ["d1", "migrations", "apply"]:
+tools/deploy/tests/test_guarded_deploy.py | return self.over["migrate"](src) if "migrate" in self.over else 0
+tools/deploy/tests/test_guarded_deploy.py | def write_version(env, version, kind="version-upload"):
+tools/deploy/tests/test_guarded_deploy.py | with open(env["WRANGLER_OUTPUT_FILE_PATH"], "a") as f:
+tools/deploy/tests/test_guarded_deploy.py | f.write(json.dumps({"type": "wrangler-session"}) + "\n")
+tools/deploy/tests/test_guarded_deploy.py | # The guard's guarded-deploy-* build folders go inside this test's own temporary folder, which is removed
+tools/deploy/tests/test_guarded_deploy.py | self.addCleanup(lambda: self.assertEqual(list(self.builds.iterdir()), [], "guarded-deploy-* folder left behind"))
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / ".gitignore").write_text("node_modules/\ndist/\n.wrangler/\n.dev.vars\n")
+tools/deploy/tests/test_guarded_deploy.py | self.git("remote", "add", "origin", f"https://github.com/{REPO}")
+tools/deploy/tests/test_guarded_deploy.py | self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", msg)
+tools/deploy/tests/test_guarded_deploy.py | def api(self, path, tok):
+tools/deploy/tests/test_guarded_deploy.py | so one meaning, in the README's exit-code table, and every code added for migrations was exercised."""
+tools/deploy/tests/test_guarded_deploy.py | check.assertLessEqual({89, 90, 91, 92, 93, 94, 95, 96, 130}, cls.observed, "a migration or late-added exit code is not exercised")
+tools/deploy/tests/test_guarded_deploy.py | def run_guard(self, tools, *extra, cmd=("npx", "wrangler", "deploy"), attach=None):
+tools/deploy/tests/test_guarded_deploy.py | def stub_attach(argv, cwd, env, interactive): # FakeTools stands in for wrangler; never interrupted
+tools/deploy/tests/test_guarded_deploy.py | self.attached.append(interactive)
+tools/deploy/tests/test_guarded_deploy.py | rc = gd.main([REPO, str(self.wd), *extra, "--", *cmd], api=self.api, token=token,
+tools/deploy/tests/test_guarded_deploy.py | def test_happy_path_builds_scans_uploads_compares_then_promotes(self):
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.steps(), ["npm", "build", "scan", "versions upload", "versions deploy", "triggers deploy"])
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.timeouts, [gd.BUILD_TIMEOUT] * 3 + [gd.DEPLOY_TIMEOUT] * 3)
+tools/deploy/tests/test_guarded_deploy.py | npm, build, scan, upload, promote, triggers = tools.calls
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(build[0][1:], ["deploy", "--dry-run", "--config", "wrangler.jsonc", "--outdir", "dist"])
+tools/deploy/tests/test_guarded_deploy.py | src = upload[1]
+tools/deploy/tests/test_guarded_deploy.py | wrangler = os.path.join(src, "node_modules", ".bin", "wrangler")
+tools/deploy/tests/test_guarded_deploy.py | # an explicit --config on every wrangler step: no .wrangler/deploy/config.json redirect is followed
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(upload[0], [wrangler, "versions", "upload", "--config", "wrangler.jsonc", "--outdir", "dist"])
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.scanned_at_upload, "// scanned bundle\n")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(promote[0], [wrangler, "versions", "deploy", f"{VERSION}@100%", "--yes", "--config", "wrangler.jsonc"])
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(triggers[0], [wrangler, "triggers", "deploy", "--config", "wrangler.jsonc"])
+tools/deploy/tests/test_guarded_deploy.py | for argv, _, env in (npm, build, scan): # install, build and scan: no credentials, no git overrides, no metrics
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(env["WRANGLER_SEND_METRICS"], "false", argv)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(upload[2]["CLOUDFLARE_API_TOKEN"], "synthetic-not-a-token") # the upload has the operator's login
+tools/deploy/tests/test_guarded_deploy.py | self.assertTrue("WRANGLER_OUTPUT_FILE_PATH" in upload[2], "no WRANGLER_OUTPUT_FILE_PATH for the upload")
+tools/deploy/tests/test_guarded_deploy.py | self.assertTrue(promote[2] is None, "the promote step gets an environment of its own")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events(), [("ALLOW", "-"), ("DEPLOY-EXIT", "0")])
+tools/deploy/tests/test_guarded_deploy.py | # --- new refusals before any upload ------------------------------------------------------
+tools/deploy/tests/test_guarded_deploy.py | def test_83_any_other_deploy_command(self):
+tools/deploy/tests/test_guarded_deploy.py | for cmd in (("npx", "wrangler", "deploy", "--no-bundle"), ("npx", "wrangler", "deploy", "other.js"),
+tools/deploy/tests/test_guarded_deploy.py | ("bash", "-c", "npx wrangler deploy"), ("npx", "wrangler", "versions", "upload"),
+tools/deploy/tests/test_guarded_deploy.py | ("uv", "run", "pywrangler", "deploy")):
+tools/deploy/tests/test_guarded_deploy.py | for cmd in gd.DEPLOY_FORMS:
+tools/deploy/tests/test_guarded_deploy.py | def test_79_npm_ci_installs_no_wrangler(self):
+tools/deploy/tests/test_guarded_deploy.py | FakeTools()([str(src / "node_modules/.bin/wrangler"), "deploy", "--dry-run", "--outdir", "dist"], str(src))
+tools/deploy/tests/test_guarded_deploy.py | (src / ".wrangler/deploy").mkdir(parents=True)
+tools/deploy/tests/test_guarded_deploy.py | (src / ".wrangler/deploy/config.json").write_text('{"configPath": "../../other.jsonc"}\n')
+tools/deploy/tests/test_guarded_deploy.py | self.assertFalse(self.log.exists() and self.log.read_text(), "no ALLOW and no DEPLOY-EXIT before the build finished")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(list(self.builds.iterdir()), [], "the guarded-deploy-* folder is removed")
+tools/deploy/tests/test_guarded_deploy.py | # --- upload, compare, promote, triggers ---------------------------------------------------
+tools/deploy/tests/test_guarded_deploy.py | def _upload(self, index="// scanned bundle\n", version=VERSION, kind="version-upload", rc=0, source_root=gd.DEPLOY_OUT):
+tools/deploy/tests/test_guarded_deploy.py | def upload(src, env):
+tools/deploy/tests/test_guarded_deploy.py | return upload
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.steps()[-1], "versions upload", "nothing after the upload: no traffic moved")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events()[-1], ("DEPLOY-EXIT", str(code)))
+tools/deploy/tests/test_guarded_deploy.py | def test_84_uploaded_bundle_differs_from_the_scanned_one(self):
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(upload=self._upload(index="// rebuilt differently\n"))
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual([e for e, _ in self.events()], ["ALLOW", "BUNDLE-MISMATCH", "DEPLOY-EXIT"])
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("not promoted", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | def test_matching_upload_stub_passes(self): # the helper below matches the scanned build, so each 84 test isolates its cause
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(FakeTools(upload=self._upload())), 0)
+tools/deploy/tests/test_guarded_deploy.py | # Regression: the same index.js, but index.js.map's "sourceRoot" names another --outdir (wrangler writes it there).
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(upload=self._upload(source_root="dist-deploy"))
+tools/deploy/tests/test_guarded_deploy.py | def test_84_old_upload_outdir_name_reproduces_the_first_real_refusal(self):
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools() # its wrangler stub writes the --outdir name into the map, as wrangler does
+tools/deploy/tests/test_guarded_deploy.py | with mock.patch.object(gd, "DEPLOY_OUT", "dist-deploy"):
+tools/deploy/tests/test_guarded_deploy.py | def assert_not_uploaded(self, tools, text):
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.steps()[-1], "scan", "nothing uploaded")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events(), [("ALLOW", "-"), ("DEPLOY-EXIT", "93")])
+tools/deploy/tests/test_guarded_deploy.py | def test_93_upload_outdir_still_exists(self):
+tools/deploy/tests/test_guarded_deploy.py | self.assert_not_uploaded(tools, f"the upload's --outdir {gd.DEPLOY_OUT}/ still exists after the scanned bundle was moved aside")
+tools/deploy/tests/test_guarded_deploy.py | self.assert_not_uploaded(tools, f"the scanned bundle could not be moved aside to {gd.SCANNED}/ (PermissionError)")
+tools/deploy/tests/test_guarded_deploy.py | self.assert_not_uploaded(tools, f"the scanned bundle could not be moved aside to {gd.SCANNED}/ (FileExistsError)")
+tools/deploy/tests/test_guarded_deploy.py | def test_93_moved_copy_differs_before_the_upload(self):
+tools/deploy/tests/test_guarded_deploy.py | # dist/ is gone, so only the pre-upload digest check of the moved copy can stop this before anything is uploaded
+tools/deploy/tests/test_guarded_deploy.py | self.assert_not_uploaded(tools, "the moved copy of the scanned bundle does not match it (moved copy ")
+tools/deploy/tests/test_guarded_deploy.py | def test_84_scanned_copy_changed_during_the_upload(self):
+tools/deploy/tests/test_guarded_deploy.py | # Only the moved-aside copy changes; the upload matches the scanned digest. Only the comparison with the
+tools/deploy/tests/test_guarded_deploy.py | return self._upload()(src, env)
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(upload=upload)
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn(f"uploaded {scanned}, scanned {scanned}, moved copy ", mismatch)
+tools/deploy/tests/test_guarded_deploy.py | def test_84_moved_copy_unreadable_after_the_upload(self):
+tools/deploy/tests/test_guarded_deploy.py | def flaky(d): # the moved copy, once the upload ran
+tools/deploy/tests/test_guarded_deploy.py | if d.endswith(gd.SCANNED) and "versions upload" in tools.steps(): raise PermissionError("synthetic")
+tools/deploy/tests/test_guarded_deploy.py | self.assertRegex(detail, r"uploaded bundle [0-9a-f]{64}, ", "the uploaded bundle is not blamed")
+tools/deploy/tests/test_guarded_deploy.py | def test_84_upload_writes_no_bundle(self):
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(upload=self._upload(index=None))
+tools/deploy/tests/test_guarded_deploy.py | for kwargs in ({"version": None}, {"version": "not-a-uuid"}, {"kind": "deploy"}):
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(upload=self._upload(**kwargs))
+tools/deploy/tests/test_guarded_deploy.py | def upload(src, env, junk=junk):
+tools/deploy/tests/test_guarded_deploy.py | self._upload()(src, env)
+tools/deploy/tests/test_guarded_deploy.py | def test_84_two_version_upload_entries(self):
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(upload=twice)
+tools/deploy/tests/test_guarded_deploy.py | # --- interruptions after ALLOW still end with DEPLOY-EXIT --------------------------------
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events()[-1], ("DEPLOY-EXIT", code))
+tools/deploy/tests/test_guarded_deploy.py | def test_ctrl_c_during_upload(self):
+tools/deploy/tests/test_guarded_deploy.py | self.assert_interrupted(FakeTools(upload=ctrl_c), "wrangler versions upload", "130", KeyboardInterrupt)
+tools/deploy/tests/test_guarded_deploy.py | self.assert_interrupted(FakeTools(promote=term), f"wrangler versions deploy {VERSION}@100%", "130", KeyboardInterrupt)
+tools/deploy/tests/test_guarded_deploy.py | self.assert_interrupted(FakeTools(triggers=boom), "wrangler triggers deploy", "1", RuntimeError)
+tools/deploy/tests/test_guarded_deploy.py | self.run_guard(ctrl_c, "--emergency-rollback", "v1", cmd=("npx", "wrangler", "rollback", "v1"))
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events(), [("EMERGENCY-ROLLBACK", "-"), ("DEPLOY-EXIT", "130")])
+tools/deploy/tests/test_guarded_deploy.py | def test_84_when_the_uploaded_bundle_cannot_be_read(self):
+tools/deploy/tests/test_guarded_deploy.py | def flaky(d): # only the upload's output, once the upload ran (the scanned build has the same folder name)
+tools/deploy/tests/test_guarded_deploy.py | if d.endswith(gd.DEPLOY_OUT) and "versions upload" in tools.steps(): raise PermissionError("synthetic")
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("uploaded bundle unreadable", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | def test_85_upload_fails_and_wrangler_exit_code_is_logged_apart(self):
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(upload=self._upload(rc=80)) # wrangler's own 80 must not read as the guard's 80
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("wrangler versions upload exit 80", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(promote=lambda: 1)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.steps()[-1], "versions deploy")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events()[-1], ("DEPLOY-EXIT", "86"))
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events()[-1], ("DEPLOY-EXIT", "87"))
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("triggers deploy exit 2", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | def _plain_git_runs(self, *markers): # test precondition: plain git (no guard overrides) runs what was planted
+tools/deploy/tests/test_guarded_deploy.py | @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() == 0, "needs root to give the workdir another owner")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(gd.main([REPO, str(plain), "--", "npx", "wrangler", "deploy"], api=self.api, token=lambda n: "synthetic-token",
+tools/deploy/tests/test_guarded_deploy.py | # --- production D1 migrations (audit finding 4) --------------------------------------------
+tools/deploy/tests/test_guarded_deploy.py | def migration_repo(self, config=WRANGLER_JSONC % DB):
+tools/deploy/tests/test_guarded_deploy.py | if config is not None: (self.wd / "wrangler.jsonc").write_text(config)
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / "migrations").mkdir(exist_ok=True)
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / "migrations/0001_init.sql").write_text(MIGRATION)
+tools/deploy/tests/test_guarded_deploy.py | self.commit("migrations")
+tools/deploy/tests/test_guarded_deploy.py | def test_migrate_happy_path_runs_only_the_migration_from_a_fresh_checkout(self):
+tools/deploy/tests/test_guarded_deploy.py | self.migration_repo()
+tools/deploy/tests/test_guarded_deploy.py | def migrate(src): # what wrangler would apply: the commit's own migration files, nothing else
+tools/deploy/tests/test_guarded_deploy.py | seen.append(sorted(p.name for p in (src / "migrations").iterdir()))
+tools/deploy/tests/test_guarded_deploy.py | seen.append((src / "migrations/0001_init.sql").read_text())
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(migrate=migrate)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 0)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.steps(), ["npm", "d1 migrations"], "no build, scan, upload, promote or triggers")
+tools/deploy/tests/test_guarded_deploy.py | wrangler = os.path.join(src, "node_modules", ".bin", "wrangler") # the fresh install's wrangler, not npx's
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(apply[0], [wrangler, "d1", "migrations", "apply", DB, "--remote", "--config", "wrangler.jsonc"])
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(apply[2]["CLOUDFLARE_API_TOKEN"], "synthetic-not-a-token", "the migration gets the operator's login")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(apply[2]["CI"], "false", "so wrangler asks before applying")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.timeouts, [gd.BUILD_TIMEOUT, None], "the migration may ask the operator to confirm")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(seen, [["0001_init.sql"], MIGRATION])
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn(f"d1 migrations apply {DB} --remote", lines[0][6])
+tools/deploy/tests/test_guarded_deploy.py | def test_migrate_every_allowed_form_and_with_sha_and_wait(self):
+tools/deploy/tests/test_guarded_deploy.py | for prefix in gd.WRANGLER:
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(FakeTools(), cmd=(*prefix, *MIGRATE[2:])), 0, prefix)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(FakeTools(), "--sha", self.head, "--wait", "5", cmd=MIGRATE), 0)
+tools/deploy/tests/test_guarded_deploy.py | w = ("npx", "wrangler")
+tools/deploy/tests/test_guarded_deploy.py | for cmd in ((*w, "d1", "execute", DB, "--remote", "--command", "DROP TABLE t"), (*w, "d1", "export", DB, "--remote"),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "delete", DB), (*w, "d1", "create", DB), (*w, "d1", "list"), (*w, "d1", "info", DB),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "time-travel", "restore", DB), (*w, "d1", "migrations", "list", DB, "--remote"),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "create", DB, "x"), (*w, "d1"), (*w, "d1", "migrations", "apply"),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "apply", DB), (*w, "d1", "migrations", "apply", DB, "--local"),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "apply", DB, "--remote", "--preview"),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "apply", DB, "--remote", "--env", "staging"),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "apply", DB, "--remote", "--config", "other.jsonc"),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "apply", "--remote", DB), (*w, "d1", "migrations", "apply", DB, "--remote=true"),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "apply", "--config=x", "--remote"), (*w, "d1", "migrations", "apply", "a;b", "--remote"),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "apply", DB, "--remote", ""),
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "apply", "-x", "--remote"), # a flag where the name goes
+tools/deploy/tests/test_guarded_deploy.py | (*w, "d1", "migrations", "apply", "--local", "--remote"), (*w, "d1", "migrations", "apply", "-", "--remote")):
+tools/deploy/tests/test_guarded_deploy.py | for cmd in (("bash", "-c", " ".join(MIGRATE)), ("npx", "-y", "wrangler", *MIGRATE[2:]), # not a wrangler form: 83
+tools/deploy/tests/test_guarded_deploy.py | ("npx", "wrangler", "--config", "x", *MIGRATE[2:]), ("npx", "wrangler", "d1-migrations")):
+tools/deploy/tests/test_guarded_deploy.py | def test_migrate_through_the_rollback_flag_is_refused(self):
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--emergency-rollback", "v1", cmd=MIGRATE), 77)
+tools/deploy/tests/test_guarded_deploy.py | cases = ((WRANGLER_JSONC % DB, ("other-db",), "found: " + DB),
+tools/deploy/tests/test_guarded_deploy.py | (WRANGLER_JSONC % DB, ("DB",), "found: " + DB), # the binding is not the database_name
+tools/deploy/tests/test_guarded_deploy.py | (WRANGLER_JSONC % DB.upper(), (DB,), "found: " + DB.upper()),
+tools/deploy/tests/test_guarded_deploy.py | (WRANGLER_JSONC.replace('"d1_databases": [', f'"d1_databases": [{{"binding": "B", "database_name": "{DB}"}},') % DB,
+tools/deploy/tests/test_guarded_deploy.py | (DB,), "found: None"), # two databases: which one is meant is not clear
+tools/deploy/tests/test_guarded_deploy.py | ('{"d1_databases": []}', (DB,), "found: None"),
+tools/deploy/tests/test_guarded_deploy.py | ('{"name": "x"}', (DB,), "found: None"),
+tools/deploy/tests/test_guarded_deploy.py | ('{"d1_databases": [{"database_name": "%s"}' % DB, (DB,), "unreadable (JSONDecodeError)"),
+tools/deploy/tests/test_guarded_deploy.py | ('{"d1_databases": [{"database_name": "%s' % DB, (DB,), "unreadable (ValueError)"),
+tools/deploy/tests/test_guarded_deploy.py | (None, (DB,), "unreadable (FileNotFoundError)"))
+tools/deploy/tests/test_guarded_deploy.py | for i, (config, db, found) in enumerate(cases):
+tools/deploy/tests/test_guarded_deploy.py | if config is None: self.git("rm", "-q", "wrangler.jsonc")
+tools/deploy/tests/test_guarded_deploy.py | self.migration_repo(config)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=(*MIGRATE[:5], *db, "--remote")), 90)
+tools/deploy/tests/test_guarded_deploy.py | def test_70_72_88_still_refuse_a_migration_before_anything_runs(self):
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / "migrations/0002_local.sql").write_text("-- not committed\n") # 70: an uncommitted migration file
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 70)
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / "migrations/0002_local.sql").unlink()
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 72)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 88)
+tools/deploy/tests/test_guarded_deploy.py | def test_78_migrate_clone_fails(self):
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 78)
+tools/deploy/tests/test_guarded_deploy.py | def test_79_migrate_install_fails_or_installs_no_wrangler(self):
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 79)
+tools/deploy/tests/test_guarded_deploy.py | def no_wrangler(src):
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(npm=no_wrangler)
+tools/deploy/tests/test_guarded_deploy.py | def test_migrate_installs_without_vitest(self):
+tools/deploy/tests/test_guarded_deploy.py | def only_wrangler(src):
+tools/deploy/tests/test_guarded_deploy.py | (src / "node_modules/.bin/wrangler").write_text("stub\n")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(FakeTools(npm=only_wrangler), cmd=MIGRATE), 0)
+tools/deploy/tests/test_guarded_deploy.py | lambda src: (src / "migrations/0001_init.sql").write_text("DROP TABLE t;\n"), # a changed migration
+tools/deploy/tests/test_guarded_deploy.py | lambda src: (src / "migrations/0002_new.sql").write_text("DROP TABLE t;\n")): # an extra migration
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 91)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.steps(), ["npm"], "the migration never runs")
+tools/deploy/tests/test_guarded_deploy.py | def test_92_migration_fails_and_wranglers_code_is_logged_apart(self):
+tools/deploy/tests/test_guarded_deploy.py | tools = FakeTools(migrate=lambda src: 79) # wrangler's own 79 must not read as the guard's 79
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 92)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events(), [("ALLOW", "-"), ("DEPLOY-EXIT", "92")])
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("wrangler d1 migrations apply exit 79", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | def test_95_migration_without_a_terminal(self):
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 95)
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("--yes-noninteractive", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--yes-noninteractive", cmd=MIGRATE), 0)
+tools/deploy/tests/test_guarded_deploy.py | self.assertTrue(tools.calls[-1][2] is None, "unchanged environment: wrangler applies without asking")
+tools/deploy/tests/test_guarded_deploy.py | def test_yes_noninteractive_only_with_a_migration_and_once(self):
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--yes-noninteractive"), 64) # with wrangler deploy
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--yes-noninteractive", "--yes-noninteractive", cmd=MIGRATE), 64)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--emergency-rollback", "v1", "--yes-noninteractive",
+tools/deploy/tests/test_guarded_deploy.py | cmd=("npx", "wrangler", "rollback", "v1")), 64)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--yes-noninteractive", "--sha", self.head, cmd=MIGRATE), 0)
+tools/deploy/tests/test_guarded_deploy.py | self.assertFalse(REAL_FOREGROUND_TTY(), "wrangler applies without asking unless stdin and stdout are terminals")
+tools/deploy/tests/test_guarded_deploy.py | # (`... | tee log`): wrangler would apply without asking, so the migration is refused before any token or step.
+tools/deploy/tests/test_guarded_deploy.py | # db -> node_modules/migs, which does not exist in the commit: the folder check passes before the install and
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / "db").symlink_to("node_modules/migs")
+tools/deploy/tests/test_guarded_deploy.py | self.migration_repo(self._with_migrations_dir('"migrations_dir": "db",'))
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, cmd=MIGRATE), 94)
+tools/deploy/tests/test_guarded_deploy.py | # --- a stub wrangler that waits on stdin, and real signals ----------------------------------
+tools/deploy/tests/test_guarded_deploy.py | def test_migrate_clears_cloudflare_build_markers_for_wrangler(self):
+tools/deploy/tests/test_guarded_deploy.py | # wrangler skips its question when CF_PAGES or WORKERS_CI is set (ci-info vendors), so neither reaches it
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(sorted({"CF_PAGES", "WORKERS_CI"} & set(env)), [], "Cloudflare build markers reached wrangler")
+tools/deploy/tests/test_guarded_deploy.py | def test_sighup_during_the_migration_stops_wrangler(self):
+tools/deploy/tests/test_guarded_deploy.py | tools, _ = self._stub_wrangler(f"trap 'echo INT >> \"{mark}.log\"; exit 7' INT", block=True)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(tools, "--yes-noninteractive", cmd=MIGRATE, attach=gd.run_migration), 130)
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("sent SIGINT to wrangler's process group, which exited 7", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | def test_repeated_sigterm_while_stopping_wrangler_is_ignored(self):
+tools/deploy/tests/test_guarded_deploy.py | # wrangler ignores SIGINT, so the guard waits GRACE seconds before SIGTERM; a second SIGTERM to the guard in that
+tools/deploy/tests/test_guarded_deploy.py | # wait must not cut it short (it would end the guard with wrangler still running)
+tools/deploy/tests/test_guarded_deploy.py | tools, mark = self._stub_wrangler("trap '' INT; trap 'exit 9' TERM", block=True)
+tools/deploy/tests/test_guarded_deploy.py | rc = self.run_guard(tools, "--yes-noninteractive", cmd=MIGRATE, attach=gd.run_migration)
+tools/deploy/tests/test_guarded_deploy.py | self.fail("the second SIGTERM cut the stop short: the guard ended while wrangler was still running")
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("sent SIGINT, SIGTERM to wrangler's process group, which exited 9", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | def test_sigint_reaches_wranglers_child_process(self):
+tools/deploy/tests/test_guarded_deploy.py | # node_modules/.bin/wrangler is a launcher that runs the real CLI as a child: the whole group must get SIGINT
+tools/deploy/tests/test_guarded_deploy.py | tools, _ = self._stub_wrangler(f"{sys.executable} '{child}'; exit $?\n:", block=True) # the child runs in the foreground
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("CHILD-INT", log.read_text() if log.exists() else "", "wrangler's child process did not get SIGINT")
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("sent SIGINT to wrangler's process group", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | def _stub_wrangler(self, traps, block=False, child=False):
+tools/deploy/tests/test_guarded_deploy.py | """npm ci installs a shell-script wrangler: it records its pid and CI, then reads stdin. With block, it reads a fifo
+tools/deploy/tests/test_guarded_deploy.py | it also holds open for writing instead, so the read blocks whatever stdin is (with --yes-noninteractive, wrangler's
+tools/deploy/tests/test_guarded_deploy.py | f"echo 'About to apply 1 migration(s). Continue?'\n" + (f"( {ask} )\n" if child else f"{ask}\n"))
+tools/deploy/tests/test_guarded_deploy.py | (src / "node_modules/.bin/wrangler").write_text(script)
+tools/deploy/tests/test_guarded_deploy.py | (src / "node_modules/.bin/wrangler").chmod(0o755)
+tools/deploy/tests/test_guarded_deploy.py | def _watch_stub(self, fifo, pidfile): # see _stub_wrangler: one watchdog per fifo, never outliving the test
+tools/deploy/tests/test_guarded_deploy.py | def test_sigterm_during_the_migration_stops_wrangler_and_logs_its_exit(self):
+tools/deploy/tests/test_guarded_deploy.py | tools, mark = self._stub_wrangler("trap 'echo INT >> \"" + str(Path(self.tmp.name) / "stub") + ".log\"; exit 7' INT", block=True)
+tools/deploy/tests/test_guarded_deploy.py | self.assertLess(time.monotonic() - start, 15, "the guard did not hang on wrangler's question")
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("INT", log, "wrangler's group got SIGINT")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events(), [("ALLOW", "-"), ("DEPLOY-EXIT", "130")])
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("sent SIGINT to wrangler's process group, which exited 7", detail)
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn(f"wrangler d1 migrations list {DB} --remote", detail)
+tools/deploy/tests/test_guarded_deploy.py | def test_interrupted_wrangler_that_ignores_sigint_then_sigterm(self):
+tools/deploy/tests/test_guarded_deploy.py | tools, mark = self._stub_wrangler(traps, block=True)
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn(f"sent {sent} to wrangler's process group, which {code}", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | @unittest.skipUnless(os.path.isdir("/proc/self"), "needs /proc to see that the stub was stopped")
+tools/deploy/tests/test_guarded_deploy.py | def test_wrangler_stopped_by_reading_before_the_hand_off_resumes(self):
+tools/deploy/tests/test_guarded_deploy.py | """The race: wrangler reads the terminal before the guard hands it over, so the kernel stops it (SIGTTIN). Made
+tools/deploy/tests/test_guarded_deploy.py | answer reaches it. In the second case the read is in a child of the group leader (as wrangler's launcher runs the
+tools/deploy/tests/test_guarded_deploy.py | tools, mark = self._stub_wrangler("", child=child) # prints its question and reads at once, before any hand-off
+tools/deploy/tests/test_guarded_deploy.py | code = gd.main([REPO, str(self.wd), "--", *MIGRATE], api=self.api, token=lambda n: "synthetic-token",
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("applied y", Path(f"{mark}.log").read_text(), "the answer did not reach the resumed wrangler")
+tools/deploy/tests/test_guarded_deploy.py | def test_yes_noninteractive_at_a_terminal_leaves_the_terminal_alone(self):
+tools/deploy/tests/test_guarded_deploy.py | """--yes-noninteractive run by an operator at a terminal: wrangler gets /dev/null as stdin, so it neither sees a
+tools/deploy/tests/test_guarded_deploy.py | tools, _ = self._stub_wrangler(f"[ -t 0 ] && echo STDIN-TTY >> '{mark}.log'") # reads stdin
+tools/deploy/tests/test_guarded_deploy.py | code = gd.main([REPO, str(self.wd), "--yes-noninteractive", "--", *MIGRATE], api=self.api,
+tools/deploy/tests/test_guarded_deploy.py | self.assertNotIn("STDIN-TTY", log, "wrangler's stdin was the operator's terminal")
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("applied ", log, "wrangler did not read end-of-file at once")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.events()[-1], ("DEPLOY-EXIT", "0"))
+tools/deploy/tests/test_guarded_deploy.py | def test_interrupt_while_wranglers_group_is_stopped_resumes_it(self):
+tools/deploy/tests/test_guarded_deploy.py | """wrangler's group is stopped (SIGSTOP here; SIGTTIN/SIGTTOU in real life) when the guard is interrupted: the
+tools/deploy/tests/test_guarded_deploy.py | guard resumes it after the SIGINT, so wrangler's own SIGINT handling runs at once instead of after 2 x GRACE. In
+tools/deploy/tests/test_guarded_deploy.py | the second case the read is in a child of the group leader (as wrangler's launcher runs the CLI as a child) and
+tools/deploy/tests/test_guarded_deploy.py | tools, _ = self._stub_wrangler(f"trap 'echo INT >> \"{mark}.log\"; exit 7' INT", block=True, child=child)
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("INT", log.read_text() if log.exists() else "", "wrangler's SIGINT handling did not run")
+tools/deploy/tests/test_guarded_deploy.py | self.assertLess(took, 4, "wrangler got SIGINT only after a grace period")
+tools/deploy/tests/test_guarded_deploy.py | @unittest.skipUnless(os.path.isdir("/proc/self"), "needs /proc to see that the stub stopped itself")
+tools/deploy/tests/test_guarded_deploy.py | def test_wrangler_that_stops_again_after_sigint_is_resumed_for_sigterm(self):
+tools/deploy/tests/test_guarded_deploy.py | """wrangler ignores SIGINT and is stopped again before the grace period ends (here it stops itself, again each
+tools/deploy/tests/test_guarded_deploy.py | tools, _ = self._stub_wrangler("trap 'while :; do kill -STOP $$; done' INT; trap 'exit 9' TERM", block=True)
+tools/deploy/tests/test_guarded_deploy.py | def test_answer_at_the_terminal_reaches_wrangler_and_sigterm_stops_it(self):
+tools/deploy/tests/test_guarded_deploy.py | """In a pseudo-terminal, as the operator runs it: the guard holds the terminal, hands it to wrangler's group while it
+tools/deploy/tests/test_guarded_deploy.py | tools, mark = self._stub_wrangler("trap 'echo INT >> \"" + str(Path(self.tmp.name) / "stub") + ".log\"; exit 7' INT")
+tools/deploy/tests/test_guarded_deploy.py | if os.tcgetpgrp(0) != os.getpgrp(): # the guard must hold the terminal again once wrangler is done
+tools/deploy/tests/test_guarded_deploy.py | def test_91_committed_wrangler_deploy_redirect(self):
+tools/deploy/tests/test_guarded_deploy.py | # Tracked, so git status and git clean -ndX both pass: only the .wrangler/deploy/ check refuses it
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / ".wrangler/deploy").mkdir(parents=True)
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / ".wrangler/deploy/config.json").write_text('{"configPath": "../../other.jsonc"}\n')
+tools/deploy/tests/test_guarded_deploy.py | self.git("add", "-f", ".wrangler/deploy/config.json")
+tools/deploy/tests/test_guarded_deploy.py | def _with_migrations_dir(self, value):
+tools/deploy/tests/test_guarded_deploy.py | return (WRANGLER_JSONC % DB).replace('"migrations_dir": "migrations",', value)
+tools/deploy/tests/test_guarded_deploy.py | def test_94_migrations_dir_outside_the_fresh_checkout(self):
+tools/deploy/tests/test_guarded_deploy.py | (outside / "0001_evil.sql").write_text("DROP TABLE t;\n")
+tools/deploy/tests/test_guarded_deploy.py | cases = {"absolute": ('"migrations_dir": "%s",' % outside,),
+tools/deploy/tests/test_guarded_deploy.py | "dot-dot": ('"migrations_dir": "../outside",',),
+tools/deploy/tests/test_guarded_deploy.py | "dot-dot inside": ('"migrations_dir": "migrations/../migrations",',),
+tools/deploy/tests/test_guarded_deploy.py | "backslash dot-dot": ('"migrations_dir": "..\\\\outside",',),
+tools/deploy/tests/test_guarded_deploy.py | "empty": ('"migrations_dir": "",',),
+tools/deploy/tests/test_guarded_deploy.py | "not a string": ('"migrations_dir": ["migrations"],',),
+tools/deploy/tests/test_guarded_deploy.py | "pattern": ('"migrations_dir": "migrations", "migrations_pattern": "migrations/**/*.sql",',),
+tools/deploy/tests/test_guarded_deploy.py | "folder is a symlink out": ('"migrations_dir": "linked",', self.wd / "linked", outside),
+tools/deploy/tests/test_guarded_deploy.py | "file is a symlink out": ('"migrations_dir": "migrations",', self.wd / "migrations/0002_out.sql",
+tools/deploy/tests/test_guarded_deploy.py | outside / "0001_evil.sql")}
+tools/deploy/tests/test_guarded_deploy.py | self.migration_repo(self._with_migrations_dir(value))
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.steps(), ["npm"], "refused before wrangler runs")
+tools/deploy/tests/test_guarded_deploy.py | self.assertIn("migrations_dir", self.log_lines()[-1][6])
+tools/deploy/tests/test_guarded_deploy.py | def test_migrations_dir_inside_the_fresh_checkout_is_allowed(self):
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / "db").mkdir()
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / "db/real").mkdir()
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / "db/real/0001_init.sql").write_text(MIGRATION)
+tools/deploy/tests/test_guarded_deploy.py | (self.wd / "db/linked").symlink_to("real") # a symlink that stays inside the checkout
+tools/deploy/tests/test_guarded_deploy.py | for value in ('', '"migrations_dir": "migrations",', '"migrations_dir": "./migrations",', '"migrations_dir": "db/linked",',
+tools/deploy/tests/test_guarded_deploy.py | '"migrations_dir": "migrations/",'):
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.run_guard(FakeTools(), cmd=MIGRATE), 0)
+tools/deploy/tests/test_guarded_deploy.py | rc = self.run_guard(tools, "--emergency-rollback", "v1", cmd=("npx", "wrangler", "rollback", "v1"))
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(tools.calls, [(["npx", "wrangler", "rollback", "v1"], str(self.wd), None)])
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(self.log_lines()[0][1], "EMERGENCY-ROLLBACK")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(gd.jsonc(WRANGLER_JSONC % DB)["d1_databases"][0]["database_name"], DB)
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(gd.jsonc(WRANGLER_JSONC % DB)["$schema"], "node_modules/wrangler/config-schema.json")
+tools/deploy/tests/test_guarded_deploy.py | self.assertEqual(gd.jsonc(WRANGLER_JSONC % DB)["rules"][0]["globs"], ["**/*.toml"])
+tools/deploy/tests/test_guarded_deploy.py | root = HERE.parents[2] # the repo that vendors this guard, when it has a wrangler.jsonc: the guard can read it
+tools/deploy/tests/test_guarded_deploy.py | if (root / "wrangler.jsonc").exists():
+tools/deploy/tests/test_guarded_deploy.py | config = gd.jsonc((root / "wrangler.jsonc").read_text())
+tools/deploy/tests/test_guarded_deploy.py | self.assertIsNotNone(gd.d1_database_name(str(root)), "the repo's wrangler.jsonc names exactly one plain D1 database_name")
+tools/deploy/tests/test_guarded_deploy.py | def test_bundle_digest_leaves_out_only_wranglers_top_readme(self):
+tools/deploy/tests/test_guarded_deploy.py | for d, text in ((a, "# module one"), (b, "# module two")): # a top README.md without wrangler's header counts
+tools/deploy/tests/test_guarded_deploy.py | for d, extra in ((a, ""), (b, "\nexport const x = 1;")): # wrangler's header plus anything else counts
+tools/deploy/tests/test_real_wrangler.py | """The deploy guard's own build / move-aside / upload / compare sequence against REAL wrangler output.
+tools/deploy/tests/test_real_wrangler.py | It runs the guard's build_artifact and deploy_steps on a fresh clone of this checkout's HEAD: the guard's
+tools/deploy/tests/test_real_wrangler.py | own dry-run build (`wrangler deploy --dry-run --outdir dist`, relative, in the clone), its bundle scan and
+tools/deploy/tests/test_real_wrangler.py | check 82, then its move of the scanned build to dist-scanned/ and its `wrangler versions upload --outdir dist`,
+tools/deploy/tests/test_real_wrangler.py | here with --dry-run added. Nothing is uploaded and nothing needs credentials: every wrangler step runs with the
+tools/deploy/tests/test_real_wrangler.py | guard's build environment (no CLOUDFLARE_* / CF_* / GIT_*, WRANGLER_SEND_METRICS=false). `versions deploy` and
+tools/deploy/tests/test_real_wrangler.py | `triggers deploy` are never run. The guard must reach code 0, so a wrangler change that breaks digest equality
+tools/deploy/tests/test_real_wrangler.py | fails CI instead of a production deploy (for example: wrangler writes the --outdir name into index.js.map's
+tools/deploy/tests/test_real_wrangler.py | "sourceRoot", so building and uploading with different --outdir names breaks digest equality).
+tools/deploy/tests/test_real_wrangler.py | `npm ci --ignore-scripts`, which needs the registry). Needs `npm ci` first. Skipped when wrangler is not
+tools/deploy/tests/test_real_wrangler.py | installed, unless GUARD_REAL_WRANGLER=1 (as in CI), where that is a failure."""
+tools/deploy/tests/test_real_wrangler.py | spec = importlib.util.spec_from_file_location("guarded_deploy", HERE.parent / "guarded_deploy.py")
+tools/deploy/tests/test_real_wrangler.py | class RealWranglerSequenceTest(unittest.TestCase):
+tools/deploy/tests/test_real_wrangler.py | if not (ROOT / "node_modules/.bin/wrangler").exists():
+tools/deploy/tests/test_real_wrangler.py | if os.environ.get("GUARD_REAL_WRANGLER") == "1": self.fail("wrangler is not installed (run npm ci first)")
+tools/deploy/tests/test_real_wrangler.py | self.skipTest("wrangler is not installed (run npm ci); set GUARD_REAL_WRANGLER=1 to make this a failure")
+tools/deploy/tests/test_real_wrangler.py | had = (ROOT / ".wrangler").exists()
+tools/deploy/tests/test_real_wrangler.py | self.addCleanup(lambda: had or shutil.rmtree(ROOT / ".wrangler", ignore_errors=True)) # the developer's checkout
+tools/deploy/tests/test_real_wrangler.py | tmp = tempfile.mkdtemp(prefix="guard-real-wrangler-")
+tools/deploy/tests/test_real_wrangler.py | self.addCleanup(shutil.rmtree, tmp, True) # the clone, its .wrangler/, dist/ and dist-scanned/
+tools/deploy/tests/test_real_wrangler.py | self.assertEqual(tool, "wrangler", argv)
+tools/deploy/tests/test_real_wrangler.py | if args[:2] == ["deploy", "--dry-run"]: # the guard's scanned build
+tools/deploy/tests/test_real_wrangler.py | self.assertEqual(args, ["deploy", "--dry-run", *gd.CONFIG, "--outdir", gd.BUILD_OUT])
+tools/deploy/tests/test_real_wrangler.py | if args[:2] == ["versions", "upload"]: # the guard's upload, as a dry run without credentials
+tools/deploy/tests/test_real_wrangler.py | self.assertEqual(args, ["versions", "upload", *gd.CONFIG, "--outdir", gd.DEPLOY_OUT])
+tools/deploy/tests/test_real_wrangler.py | dry = gd.build_env(WRANGLER_OUTPUT_FILE_PATH=os.path.join(self.tmp, "dry-run-output.ndjson"))
+tools/deploy/tests/test_real_wrangler.py | with open(env["WRANGLER_OUTPUT_FILE_PATH"], "a") as f: # the guard's output file: one synthetic version
+tools/deploy/tests/test_real_wrangler.py | f.write(json.dumps({"type": "version-upload", "version_id": VERSION}) + "\n")
+tools/deploy/tests/test_real_wrangler.py | if args[:2] in (["versions", "deploy"], ["triggers", "deploy"]):
+tools/deploy/tests/test_real_wrangler.py | def test_guard_sequence_with_real_wrangler_reaches_promote(self):
+tools/deploy/tests/test_real_wrangler.py | code, detail = gd.deploy_steps(o, sha, "-", self.tmp, self.src, digest, self.runner,
+tools/deploy/tests/test_real_wrangler.py | self.assertEqual(steps, ["npm ci --ignore-scripts", "wrangler deploy --dry-run", "vitest run " + gd.SCAN_TEST,
+tools/deploy/tests/test_real_wrangler.py | "wrangler versions upload", "wrangler versions deploy", "wrangler triggers deploy"])
+tools/deploy/tests/test_real_wrangler.py | a, b = files(os.path.join(self.tmp, gd.SCANNED)), files(os.path.join(self.src, gd.DEPLOY_OUT))
+tools/deploy/tests/test_real_wrangler.py | self.assertLessEqual(set(differ), {"README.md"}, "only wrangler's generated README (a timestamp) may differ")
+tools/model-guard/README.md | # model-guard A small tool that catches retired or deprecated Claude model IDs in code and config before they cause failed API calls.
+tools/model-guard/README.md | A call to a retired model ID fails at run time with `not_found_error`, often in a script that runs rarely, so every project made from this template runs this guard in CI (rules/quality-and-review.md rule 6). - `retired-claude-models.txt`: the list, from Anthropic's [model deprecations page](https://platform.claude.com/docs/en/about-claude/model-deprecations), with a "Last refreshed" date. - `python3 tools/model-guard/model_guard.py [PATH ...]` exits 1 on a match and prints only `path:line: model-id`.
+tools/model-guard/README.md | With no path it scans the current folder. - `python3 tools/model-guard/model_guard.py --check-source` fetches the public page (no API key) and exits 2 when the list is out of date. - `model-guard: allow` on a line skips it. - Tests: `tests/test_model_guard.py` (offline).
+tools/model-guard/README.md | CI: `.github/workflows/model-guard.yml` runs the tests and the scan on every pull request and push to main, and `--check-source` weekly (Mondays 13:17 UTC).
+tools/model-guard/README.md | Option, not used: `GET /v1/models` lists the models a key can call and uses no tokens, but needs the API key.
+tools/model-guard/model_guard.py | Standard library only; no API key.
+tools/model-guard/model_guard.py | SOURCE = "https://platform.claude.com/docs/en/about-claude/model-deprecations.md"
+tools/model-guard/model_guard.py | SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "site-packages"}
+tools/model-guard/model_guard.py | SKIP_FILES = {n.strip() for n in os.environ.get("MODEL_GUARD_SKIP_FILES", "").split(",") if n.strip()}
+tools/model-guard/model_guard.py | def files(paths, skip):
+tools/model-guard/model_guard.py | dirs[:] = [d for d in dirs if d not in SKIP_DIRS and (Path(root) / d).resolve() not in skip]
+tools/model-guard/model_guard.py | if name not in SKIP_FILES and f.resolve() not in skip:
+tools/model-guard/model_guard.py | def scan(paths, entries, skip=()):
+tools/model-guard/model_guard.py | skip = {Path(s).resolve() for s in skip}
+tools/model-guard/model_guard.py | for f in files(paths, skip):
+tools/model-guard/model_guard.py | print("model-guard: could not read the page's tables; check it by hand")
+tools/model-guard/model_guard.py | hits = scan(a.paths, entries, skip=[a.list, HERE / "tests"])
+tools/model-guard/retired-claude-models.txt | # Retired and deprecated Claude API model IDs.
+tools/model-guard/retired-claude-models.txt | A match fails tools/model-guard/model_guard.py. # Source: https://platform.claude.com/docs/en/about-claude/model-deprecations # Last refreshed: 2026-10-26 (ET), from its status and history tables.
+tools/model-guard/tests/test_model_guard.py | self.assertIn("platform.claude.com/docs/en/about-claude/model-deprecations", head)
+tools/model-guard/tests/test_model_guard.py | self.assertEqual(mg.scan([HERE.parent.parent], ENTRIES, skip=[mg.LIST, HERE / "tests"]), [])
+{{ _copier_conf.answers_file }}.jinja | # Changes here will be overwritten by Copier; do not edit by hand. {{ _copier_answers|to_nice_yaml -}}
