@@ -187,7 +187,7 @@ def test_round_trip_v010_to_v020(world):
     p = pin(c)
     assert p["tag"] == "v0.2.0" and p["commit"] == world["c2"] and p["repo"] == "warpz0ne/personal-agent-harness"
     assert p["paths"] == ["framework/c.md", "framework/tools/a.py"] and p["exceptions"] == []
-    assert p["manifest_sha256"] == up.sha256_file(c / ".upstream-manifest.json")
+    assert p["manifest_sha256"] == up.sha256_file(".upstream-manifest.json", root=c)
     assert not (c / "framework/b.md").exists() and (c / "framework/tools/a.py").read_text() == "A = 2\n"
     assert git(c, "status", "--porcelain").stdout == ""
     assert "upgrade to v0.2.0" in git(c, "log", "-1", "--format=%B").stdout
@@ -204,7 +204,7 @@ def test_drift_fails_on_modified_file_then_exception_passes_then_expires(world, 
     r = drift(c)
     assert r.returncode == 1 and "framework/tools/a.py: differs from upstream v0.2.0" in r.stdout
     p = pin(c)
-    p["exceptions"] = [{"path": "framework/tools/a.py", "sha256": up.sha256_file(c / "framework/tools/a.py"),
+    p["exceptions"] = [{"path": "framework/tools/a.py", "sha256": up.sha256_file("framework/tools/a.py", root=c),
                         "expires": FUTURE, "reason": "emergency fix, upstream within 7 days"}]
     (c / ".upstream.json").write_text(json.dumps(p, indent=2) + "\n")
     r = drift(c)
@@ -251,7 +251,7 @@ def test_exception_kept_across_update_and_dropped_once_upstreamed(world):
     adopt_v1(world)
     write(c, "framework/b.md", "fixed doc\n")
     p = pin(c)
-    p["exceptions"] = [{"path": "framework/b.md", "sha256": up.sha256_file(c / "framework/b.md"),
+    p["exceptions"] = [{"path": "framework/b.md", "sha256": up.sha256_file("framework/b.md", root=c),
                         "expires": FUTURE, "reason": "fix"}]
     (c / ".upstream.json").write_text(json.dumps(p, indent=2) + "\n")
     git(c, "add", "-A"); git(c, "commit", "-qm", "emergency fix")
@@ -261,7 +261,7 @@ def test_exception_kept_across_update_and_dropped_once_upstreamed(world):
     # a fix on a.py that v0.2.1 upstreams verbatim
     write(c, "framework/tools/a.py", "A = 3\n")
     p = pin(c)
-    p["exceptions"] = [{"path": "framework/tools/a.py", "sha256": up.sha256_file(c / "framework/tools/a.py"),
+    p["exceptions"] = [{"path": "framework/tools/a.py", "sha256": up.sha256_file("framework/tools/a.py", root=c),
                         "expires": FUTURE, "reason": "fix"}]
     (c / ".upstream.json").write_text(json.dumps(p, indent=2) + "\n")
     git(c, "add", "-A"); git(c, "commit", "-qm", "emergency fix 2")
@@ -468,7 +468,7 @@ def test_copier_round_trip(tmp_path, monkeypatch):
     sh(tmp_path, sys.executable, "-m", "copier", "copy", "--vcs-ref", "v0.1.0", "--defaults", "--quiet",
        "-d", "name=Lead", "-a", ".copier-answers.pah.yml", str(u), str(c))
     git(c, "init", "-q")
-    shutil.copytree(TOOLS, c / "tools" / "upstream", ignore=shutil.ignore_patterns("__pycache__", "workflows", "tests"))
+    install_kit_tools(c)                                            # kit files only: no consumer hook runs
     write(c, "src/app.py", "print('product')\n")
     git(c, "add", "-A"); git(c, "commit", "-qm", "product")
     monkeypatch.setenv("UPSTREAM_URL", str(u))
@@ -759,6 +759,46 @@ def test_read_regular_never_follows_or_blocks(tmp_path):
     os.symlink(tmp_path / "d" / "f.txt", tmp_path / "pin-link")
     with pytest.raises(up.UpstreamError, match="symbolic link"):
         up.sha256_file(tmp_path / "pin-link")
+
+
+def test_sha256_file_never_follows_a_linked_folder(tmp_path):
+    write(tmp_path, "real/f.txt", "x\n")
+    want = up.sha256_bytes(b"x\n")
+    assert up.sha256_file("real/f.txt", root=tmp_path) == want
+    os.symlink(tmp_path / "real", tmp_path / "dl")                   # a linked folder on the path, same bytes behind it
+    for call in (lambda: up.sha256_file("dl/f.txt", root=tmp_path), lambda: up.sha256_file(tmp_path / "dl" / "f.txt")):
+        with pytest.raises(up.UpstreamError, match="symbolic link"):
+            call()
+
+
+def test_lexists_strict_refuses_a_linked_folder(tmp_path):
+    write(tmp_path, "real/f.txt", "x\n")
+    write(tmp_path, "plain", "x\n")
+    os.symlink(tmp_path / "real", tmp_path / "dl")
+    assert up.lexists_nofollow(str(tmp_path), "real/f.txt", strict=True)
+    assert not up.lexists_nofollow(str(tmp_path), "none/f.txt", strict=True)    # a missing folder is just absent
+    assert not up.lexists_nofollow(str(tmp_path), "dl/f.txt")                    # lenient: not there
+    for rel in ("dl/f.txt", "plain/f.txt"):
+        with pytest.raises(up.UpstreamError, match="symbolic link or not a directory"):
+            up.lexists_nofollow(str(tmp_path), rel, strict=True)
+
+
+def test_removal_under_a_linked_folder_stops_the_update(world, tmp_path, monkeypatch):
+    c = world["c"]
+    adopt_v1(world)                                                   # pins framework/b.md, which v0.2.0 drops
+    outside = tmp_path / "outside"
+    shutil.copytree(c / "framework", outside)
+    shutil.rmtree(c / "framework")
+    os.symlink(outside, c / "framework")
+    git(c, "add", "-A"); git(c, "commit", "-qm", "link")
+    before = _state(c)
+    r = update(c, "v0.2.0")
+    assert r.returncode == 2 and "symbolic link" in r.stderr and _state(c) == before
+    assert (outside / "b.md").read_text() == "old doc\n"
+    # the removal check itself refuses, even if the up-front path check were raced past
+    monkeypatch.setattr(up, "safe_path", lambda repo, rel: None)
+    with pytest.raises(up.UpstreamError, match="symbolic link or not a directory"):
+        upd.plan(str(c), pin(c), {}, "v0.2.0", False, lambda s: None)
 
 
 def test_journal_and_pin_writer_refuse_non_regular_files(world, tmp_path):

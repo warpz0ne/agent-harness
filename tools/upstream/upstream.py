@@ -46,9 +46,13 @@ def sha256_bytes(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def sha256_file(path):
-    """SHA-256 of the regular file at path; a symbolic link or any other kind of file is an error, never followed."""
-    return sha256_bytes(read_regular(os.path.dirname(os.path.abspath(path)), os.path.basename(path))[0])
+def sha256_file(path, root=None):
+    """SHA-256 of the regular file at path; a symbolic link or any other kind of file is an error, never followed.
+    With root, path is relative to root and every folder from root down is opened without following a link; without
+    root, path is made absolute and every folder from '/' down is (a link anywhere on the path is an error)."""
+    if root is None:
+        root, path = os.sep, os.path.abspath(path).lstrip(os.sep)
+    return sha256_bytes(read_regular(root, str(path).replace(os.sep, "/"))[0])
 
 
 def run(cmd, cwd=None, check=True, env=None, input=None):
@@ -419,12 +423,19 @@ def read_regular(root, rel, missing_ok=False):
         return fh.read(), st2.st_mode & 0o777
 
 
-def lexists_nofollow(root, rel):
+def lexists_nofollow(root, rel, strict=False):
     """True when something (any kind, a link included) sits at rel under root, found without following a link on
-    the path; a link or non-directory on the path counts as not there (nothing beyond it is ever looked at)."""
+    the path; a link or non-directory on the path counts as not there (nothing beyond it is ever looked at). With
+    strict, a link or non-directory on the path is an UpstreamError instead (only a missing folder means absent)."""
     try:
         fd, leaf = open_parent(os.path.abspath(root), rel)
-    except OSError:
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        if strict and e.errno in _LINK_ERRNOS:
+            raise UpstreamError(f"{rel}: a folder on its path is a symbolic link or not a directory; refusing to follow it")
+        if strict:
+            raise
         return False
     try:
         os.stat(leaf, dir_fd=fd, follow_symlinks=False)

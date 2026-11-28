@@ -152,7 +152,7 @@
         "template/tools/model-guard/model_guard.py": "5c410de6956702c5d2dab6e53783a61d889ab19b84e00f1367d0b34eed03e62c",
         "template/tools/model-guard/retired-claude-models.txt": "b6c35c77e42400a9ad5d42e0745deefe4fe31e8308870a949db12c6419267339",
         "template/tools/model-guard/tests/test_model_guard.py": "e86ea93c6ad0392838863d63db51b4b8c1b2b2cc3a325161cebf0fc525975d0b",
-        "template/tools/upstream/tests/test_upstream.py": "8ee6c8ca3a34457a44a5efdb170a6dd608726f9931471202272b5d5ba99b4634",
+        "template/tools/upstream/tests/test_upstream.py": "4eb1f3cf5dcc685a0834a2324dd6a3db1fbc57b6eab9a9aa24765869f4a358c1",
         "template/{{ _copier_conf.answers_file }}.jinja": "16673f4cc355409bc68ce64683db9bb24d35dbbe9592278e1d9e306116081019"
       },
       "include": [
