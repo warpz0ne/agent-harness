@@ -28,10 +28,10 @@
       "files": {
         "framework/.gitignore": "834989565f7f3db7ffd3c68fa5632bc1d05ae92edecb8435d1db8ff56ae2b499",
         "framework/AGENTS-BASE.md": "d00f8305e1fa4271a192323725c0807b4df473e04a43fa896762f75f3e760a02",
-        "framework/HARNESS_CONTRACT.md": "de0a3c9fd3af4d2b955f4c4dab1fa1086ccf669cd5178d0d84ef70625f5baeef",
+        "framework/HARNESS_CONTRACT.md": "cc06e9eade76370b25be9396ac4478cc1f9927dd4dc988dfdedc517b0a69a7a6",
         "framework/IMPORT_MERGE.md": "1561d09fd63720727b3cf81b687ae5688b868ef0a6be54fd63ec9a2fd20e7920",
         "framework/README.md": "26abc6ca6a678c67fa3d94aad4c82486ea7f86c90d4c830d5089f15d90f164ca",
-        "framework/SCHEMA.md": "26fc1a97fa38595ccc967825a048464b4de59b916eff67b48483c53437030ea2",
+        "framework/SCHEMA.md": "c2206d2000d674f400dad9fea195f9a70240f00bb0bbbf114ee3744240e1c1bf",
         "framework/adapters/grok.md": "7a0571e3e669cf708d652590c08b1f0ec20148e1a4c311538675f92017a75f9b",
         "framework/adapters/openai.md": "11b5313f71f65e8d27fea581218e915c9234ab545917118db06b98225336f368",
         "framework/checklists/ACCOUNT-SIGNUP.md": "e880ec5fbbb2b1ad76a56eeda0a274d87587f7c5f1fd42cd503ab4eb6ac6ccfd",

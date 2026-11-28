@@ -1,5 +1,5 @@
 # One Copier entry point for the whole kit.
-#   copier copy --vcs-ref v0.3.2 gh:warpz0ne/personal-agent-harness <dest>
+#   copier copy --vcs-ref v0.3.3 gh:warpz0ne/personal-agent-harness <dest>
 # Keep the project-template questions in sync with project-template/copier.yml (checked by tests/test_root_copier.py).
 _min_copier_version: "9.0.0"
 _subdirectory: "{{ 'project-template/template' if kind == 'project-template' else 'personal-memory' }}"

@@ -178,7 +178,7 @@ The owner's response updates the record status from `conflict-pending` to the ch
 
 ## Schema version
 
-`schema_version: "1.1"` (1.1 added optional fact fields: valid time, `superseded_by`, `confidence`, `review_by`, `gap`, `memory_class`) — see `framework/SCHEMA.md` for the full field definitions. Increment the minor version for additive field changes; increment the major version for breaking changes to `id` derivation, status values, or merge invariants.
+`schema_version: "1.1"` (1.1 added optional fact fields: valid time, `superseded_by`, `confidence`, `review_by`, `gap`, `memory_class`) — see `framework/SCHEMA.md` for the full field definitions. The field name `memory_class` is stable since v0.3.0 and will not be renamed. Increment the minor version for additive field changes; increment the major version for breaking changes to `id` derivation, status values, or merge invariants.
 
 ---
 
