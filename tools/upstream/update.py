@@ -144,7 +144,7 @@ def plan(repo, pin, new_files, tag, allow_conflicts, log):
     for rel in sorted(old_paths - set(new_files)):
         if rel in exc:
             log(f"note: {rel} left upstream; its exception is dropped")
-        if up.lexists_nofollow(repo, rel):
+        if up.lexists_nofollow(repo, rel, strict=True):         # a link on the path stops the update
             removes.append(rel)
     for rel in sorted(new_files):
         data, mode = new_files[rel]

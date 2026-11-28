@@ -833,13 +833,13 @@ tools/upstream/tests/test_upstream.py | def test_highest_stable_tag_ignores_prer
 tools/upstream/tests/test_upstream.py | assert p["paths"] == ["framework/c.md", "framework/tools/a.py"] and p["exceptions"] == []
 tools/upstream/tests/test_upstream.py | assert drift(c, "--verify-remote").returncode == 0
 tools/upstream/tests/test_upstream.py | write(c, "framework/tools/a.py", "A = 'emergency fix'\n")
-tools/upstream/tests/test_upstream.py | p["exceptions"] = [{"path": "framework/tools/a.py", "sha256": up.sha256_file(c / "framework/tools/a.py"),
+tools/upstream/tests/test_upstream.py | p["exceptions"] = [{"path": "framework/tools/a.py", "sha256": up.sha256_file("framework/tools/a.py", root=c),
 tools/upstream/tests/test_upstream.py | "expires": FUTURE, "reason": "emergency fix, upstream within 7 days"}]
 tools/upstream/tests/test_upstream.py | assert r.returncode == 1 and "exception expired" in r.stdout
 tools/upstream/tests/test_upstream.py | write(c, "framework/tools/a.py", "A = 'another edit'\n") # exception covers other bytes
 tools/upstream/tests/test_upstream.py | assert r.returncode == 1 and "differs from the sha256 its exception covers" in r.stdout
 tools/upstream/tests/test_upstream.py | r = drift(c, "--verify-remote")
-tools/upstream/tests/test_upstream.py | p["exceptions"] = [{"path": "framework/b.md", "sha256": up.sha256_file(c / "framework/b.md"),
+tools/upstream/tests/test_upstream.py | p["exceptions"] = [{"path": "framework/b.md", "sha256": up.sha256_file("framework/b.md", root=c),
 tools/upstream/tests/test_upstream.py | git(c, "add", "-A"); git(c, "commit", "-qm", "emergency fix")
 tools/upstream/tests/test_upstream.py | # v0.2.0 removes b.md upstream: the file leaves and so does its exception
 tools/upstream/tests/test_upstream.py | assert pin(c)["exceptions"] == [] and not (c / "framework/b.md").exists()
@@ -860,7 +860,6 @@ tools/upstream/tests/test_upstream.py | up.validate_pin(dict(good, exceptions=[{
 tools/upstream/tests/test_upstream.py | up.validate_pin(dict(good, exceptions=[{"path": "x", "sha256": "c", "expires": Y_FAR + "-01-01T00:00:00+02:00",
 tools/upstream/tests/test_upstream.py | release(u, "v0.1.0", {})
 tools/upstream/tests/test_upstream.py | release(u, "v0.2.0", {"t/rules/a.md": "rule a v2\n", "t/rules/b.md": "rule b\n"})
-tools/upstream/tests/test_upstream.py | shutil.copytree(TOOLS, c / "tools" / "upstream", ignore=shutil.ignore_patterns("__pycache__", "workflows", "tests"))
 tools/upstream/tests/test_upstream.py | ans.write_text(good.replace(str(u), "gh:someone/else"))
 tools/upstream/tests/test_upstream.py | if not (TOOLS / "workflows" / "upstream-upgrade.yml").is_file():
 tools/upstream/tests/test_upstream.py | pytest.skip("no workflows/ folder in this copy of tools/upstream")
