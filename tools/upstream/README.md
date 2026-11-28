@@ -25,7 +25,7 @@ Kinds (the upstream-owned files, at these paths in your repo):
 
 ```json
 {
-  "repo": "warpz0ne/personal-agent-harness", "tag": "v0.3.1", "commit": "<40-char sha>",
+  "repo": "warpz0ne/personal-agent-harness", "tag": "v0.3.2", "commit": "<40-char sha>",
   "manifest_sha256": "<sha256 of the release's UPSTREAM-MANIFEST.json>",
   "kind": "personal-memory", "mechanism": "vendor", "paths": ["framework/..."],
   "exceptions": [{"path": "framework/tools/x.py", "sha256": "<sha256 of your fixed file>",
@@ -44,15 +44,26 @@ You no longer receive upstream changes to an overlay path, so read the release n
 ```
 
 Tests: the project-template kind ships `tools/upstream/tests/test_upstream.py` (pytest; upstream-owned), which
-tests your copy of these tools. Every write goes through a journal that walks each path with `O_NOFOLLOW`, so an
-update never writes, removes or restores through a symbolic link.
+tests your copy of these tools. Every read, write and restore walks each path from the repository root with
+`O_NOFOLLOW` and accepts only regular files (lstat, then fstat of the opened file: same file, no check-then-use gap),
+so neither the update nor the drift check ever reads, writes, removes or restores through a symbolic link, and a
+FIFO or device at a pinned path is refused instead of blocking. That covers every pinned file, `.upstream.json`,
+`.upstream-manifest.json`, the Copier answers file (read once; that one reading is checked, rendered and written
+back) and the `post-update` hook (a link there is refused, never run; the checked file is run from its open
+descriptor, so swapping the path afterwards changes nothing, and `$0` in the hook is `/dev/fd/N`: use
+`$UPSTREAM_HOOK` or the working directory, which is the repository root). Empty folders are cleaned up through the
+same no-follow descriptors, and a file with other hard links is replaced, never written through.
 
 Overlay files named `*.local.*` (for example `AGENTS.local.md`, `README.local.md`) are yours: a release never ships
 one (the manifest build refuses it), so an update never replaces or collides with them.
 
-Every pinned file is committed: the update stages each one with `git add -f` (literal paths, so your `.gitignore`
-never keeps an upstream-owned file out) and fails, restoring everything, if any pinned file is missing, untracked or
-differs from what was staged.
+Every pinned file is committed with exactly the verified bytes: before staging, each pinned file, the pin, its
+manifest copy and the answers file must be a regular file (not a link, not under one) holding the bytes the update
+decided on; the update stages them with `git add -f` (literal paths, so your `.gitignore` never keeps an
+upstream-owned file out); then each index entry must be mode 100644 or 100755 (never a 120000 symlink or a gitlink)
+with the blob id `git hash-object --no-filters` gives for those bytes. Any miss (a missing or untracked file, a link
+planted by a hook, a hook that edited a pinned file, a `.gitattributes` filter that changes content) fails the
+update and restores everything.
 
 An exception covers exactly one file with exactly those bytes until `expires` (UTC). Updates keep it while the
 release still differs from your fix and drop it once the release carries the same bytes. The drift check fails as
@@ -63,5 +74,5 @@ CI: call the reusable workflow, or run `python3 tools/upstream/drift_check.py --
 ```yaml
 jobs:
   upstream-drift:
-    uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.3.1
+    uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.3.2
 ```

@@ -181,6 +181,19 @@ def build(cfg=None):
     if not real_data(cfg): return {"names": set(), "dates": set(), "amounts": set()}
     return {"names": private_tokens(cfg)[0], "dates": date_tokens(cfg), "amounts": amount_tokens(cfg)}
 
+WORKFLOW_TEMPLATES = "templates/workflows/"
+_PIN_LINE = re.compile(r"^([ \t]*(?:-[ \t]+)?uses:[ \t]+[\w.-]+/[\w.-]+@)[0-9a-f]{40}([ \t]+#[^\n]*)?$")
+
+def mask_action_pins(rel, text):
+    """text with the commit id masked on each line of exactly the form `uses: owner/repo@<40-hex commit> [# comment]`
+    (a public GitHub Action pinned by commit, as GitHub recommends), for the identifier scan only, and only in a
+    workflow template (templates/workflows/*.yml). Anywhere else, or in any other form, a 40-hex value is a hit."""
+    rel = rel.replace(os.sep, "/")
+    if not (rel.startswith(WORKFLOW_TEMPLATES) and rel.endswith((".yml", ".yaml"))):
+        return text
+    return "\n".join(_PIN_LINE.sub(lambda m: m.group(1) + "pinned" + (m.group(2) or ""), line)
+                     for line in text.split("\n"))
+
 class Scanner:
     """Finds tokens of every kind in lines of text. forbidden=True also runs graphlib.scan_forbidden."""
     def __init__(self, tokens):

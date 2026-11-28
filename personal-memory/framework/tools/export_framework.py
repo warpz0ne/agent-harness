@@ -83,7 +83,10 @@ def scan(target, tokens):
             except UnicodeDecodeError:
                 hits.append(f"{rel}: not UTF-8 text, cannot be scanned"); continue
             in_tests = rel.split("/")[0] == "tests"                 # synthetic identifier-shaped fixtures live there
-            hits += [f"{rel}:{i}: {_what(k)} {m!r}" for i, k, m in sc.scan_text(text, forbidden=not in_tests)]
+            hits += [f"{rel}:{i}: {_what(k)} {m!r}" for i, k, m in sc.scan_text(text)]   # tokens: always the original text
+            if not in_tests:                                        # identifiers: workflow templates' action pins masked
+                hits += [f"{rel}:{i}: {_what(k)} {m!r}" for i, k, m in sc.scan_text(pt.mask_action_pins(rel, text), forbidden=True)
+                         if k.startswith("identifier")]
     return hits
 
 def run_tests(target):

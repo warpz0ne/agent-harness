@@ -17,10 +17,12 @@
 #      (answers in .copier-answers.pah.yml, whose _src_path must be the pinned upstream);
 #   4. rewrites .upstream.json {repo, tag, commit, manifest_sha256, paths, exceptions, kind, mechanism} and keeps
 #      the release manifest as .upstream-manifest.json for the offline drift check;
-#   5. runs tools/upstream/post-update if present (your overlay hook: regenerate derived files, run tests);
-#   6. stages every pinned file with `git add -f -- <path>` (a .gitignore match never keeps one out), checks each
-#      is tracked with the bytes on disk, and commits "upgrade to vX.Y.Z". Any failure: every touched file restored from a journal (ignored files too),
-#      branch deleted, original branch checked out.
+#   5. runs tools/upstream/post-update if present and a regular file (your overlay hook: regenerate derived files,
+#      run tests; it must not change pinned files; a link there is refused);
+#   6. checks every pinned file is a regular file (no link followed) with the decided bytes, stages it with
+#      `git add -f -- <path>` (a .gitignore match never keeps one out), checks each index entry is mode 100644/100755
+#      with the blob of those exact bytes, and commits "upgrade to vX.Y.Z". Any failure: every touched file restored
+#      from a journal (ignored files too), branch deleted, original branch checked out.
 # Never run it with secrets in the environment; it needs none (public upstream, read only).
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1

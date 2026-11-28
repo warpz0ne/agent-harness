@@ -7,7 +7,7 @@ before anything changes, and on any failure the journal is rolled back, the new 
 branch checked out again. Exit codes: 0 updated (or already at the tag), 1 failed (nothing changed), 2 refused
 before any change, 3 updated with conflicts written inline (only with --allow-conflicts; CI fails until resolved).
 """
-import argparse, json, os, subprocess, sys, tempfile
+import argparse, json, os, stat, subprocess, sys, tempfile
 sys.dont_write_bytecode = True                   # never leave __pycache__ in the consumer's tree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import upstream as up
@@ -15,68 +15,41 @@ import upstream as up
 BOT = ["-c", "user.name=upstream-update", "-c", "user.email=upstream-update@users.noreply.github.com"]
 
 
-NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-DIRFLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | NOFOLLOW
+NOFOLLOW = up.NOFOLLOW
+DIRFLAGS = up.DIRFLAGS
 
 
 class Txn:
     """Journal of file changes inside repo, so a failed update restores every byte it touched.
 
-    Every write, delete and restore walks the path one directory at a time from the repository root with
+    Every read, write, delete and restore walks the path one directory at a time from the repository root with
     O_NOFOLLOW (openat-style, dir_fd), so a symbolic link anywhere on the path, even one that appears after the
-    plan's safe_path check, makes the operation fail instead of reaching outside the repository."""
+    plan's safe_path check, makes the operation fail instead of reaching outside the repository. Only regular files
+    are journaled, read or written: a FIFO, device or socket at a path is refused, never opened for blocking I/O."""
 
     def __init__(self, repo):
         self.repo, self.saved, self.created, self.dirs = os.path.abspath(repo), {}, [], []
 
     def _parent_fd(self, rel, mkdirs=False):
         """(fd of rel's parent directory, leaf name), reached without following any link; caller closes fd."""
-        parts = up.check_rel(rel)
-        fd, cur = os.open(self.repo, DIRFLAGS), self.repo
-        try:
-            for p in parts[:-1]:
-                cur = os.path.join(cur, p)
-                try:
-                    nfd = os.open(p, DIRFLAGS, dir_fd=fd)
-                except FileNotFoundError:
-                    if not mkdirs:
-                        raise
-                    os.mkdir(p, 0o777, dir_fd=fd)
-                    self.dirs.append(cur)
-                    nfd = os.open(p, DIRFLAGS, dir_fd=fd)
-                os.close(fd)
-                fd = nfd
-        except BaseException:
-            os.close(fd)
-            raise
-        return fd, parts[-1]
+        return up.open_parent(self.repo, rel, mkdirs=mkdirs, made=self.dirs)
 
     def _put(self, rel, data, mode):
-        fd, leaf = self._parent_fd(rel, mkdirs=True)
-        try:
-            f = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | NOFOLLOW, 0o666, dir_fd=fd)
-        finally:
-            os.close(fd)
-        with os.fdopen(f, "wb") as fh:
-            fh.write(data)
-            if mode is not None:
-                os.fchmod(fh.fileno(), mode)
+        up.write_regular(self.repo, rel, data, mode, mkdirs=True, made=self.dirs)
 
     def _remember(self, rel):
         full = up.safe_path(self.repo, rel)
         if rel not in self.saved and rel not in self.created:
-            if os.path.lexists(full):
-                if os.path.isdir(full):
+            try:
+                got = up.read_regular(self.repo, rel, missing_ok=True)
+            except up.UpstreamError as e:
+                if "a directory" in str(e):
                     raise up.UpstreamError(f"{rel}: a local directory sits where upstream has a file")
-                fd, leaf = self._parent_fd(rel)
-                try:
-                    f = os.open(leaf, os.O_RDONLY | NOFOLLOW, dir_fd=fd)
-                finally:
-                    os.close(fd)
-                with os.fdopen(f, "rb") as fh:
-                    self.saved[rel] = (fh.read(), os.fstat(fh.fileno()).st_mode & 0o777)
-            else:
+                raise
+            if got is None:
                 self.created.append(rel)
+            else:
+                self.saved[rel] = got
         return full
 
     def write(self, rel, data, mode=None):
@@ -84,17 +57,18 @@ class Txn:
         self._put(rel, data, mode)
 
     def remove(self, rel):
-        full = self._remember(rel)
-        if os.path.lexists(full):
-            fd, leaf = self._parent_fd(rel)
-            try:
-                os.unlink(leaf, dir_fd=fd)                  # unlinks a link itself, never its target
-            finally:
-                os.close(fd)
-            d = os.path.dirname(full)
-            while d != self.repo and os.path.isdir(d) and not os.path.islink(d) and not os.listdir(d):
-                os.rmdir(d)
-                d = os.path.dirname(d)
+        self._remember(rel)
+        fd, leaf = self._parent_fd(rel)
+        try:
+            os.unlink(leaf, dir_fd=fd)                      # unlinks a link itself, never its target
+        except FileNotFoundError:
+            return
+        finally:
+            os.close(fd)
+        parts = rel.split("/")                              # empty folders left behind, deepest first, by descriptor
+        for k in range(len(parts) - 1, 0, -1):
+            if not up.rmdir_if_empty(self.repo, "/".join(parts[:k])):
+                break
 
     def rollback(self, log=lambda s: None):
         for rel in self.created:
@@ -111,17 +85,20 @@ class Txn:
         for rel, (data, mode) in self.saved.items():
             try:
                 fd, leaf = self._parent_fd(rel, mkdirs=True)
-                try:                                        # a link planted meanwhile is removed, not written through
-                    if os.path.islink(os.path.join(self.repo, rel)):
+                try:                                        # anything but a regular file planted meanwhile (a link,
+                    try:                                    # FIFO, socket) is removed, never written through
+                        st = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        st = None
+                    if st is not None and not stat.S_ISREG(st.st_mode) and not stat.S_ISDIR(st.st_mode):
                         os.unlink(leaf, dir_fd=fd)
                 finally:
                     os.close(fd)
                 self._put(rel, data, mode)
-            except OSError as e:
+            except (OSError, up.UpstreamError) as e:
                 log(f"warning: could not restore {rel} ({type(e).__name__}); git restores tracked files next")
-        for d in sorted(self.dirs, key=len, reverse=True):
-            if os.path.isdir(d) and not os.path.islink(d) and not os.listdir(d):
-                os.rmdir(d)
+        for d in sorted(self.dirs, key=lambda r: r.count("/"), reverse=True):   # folders it created, deepest first
+            up.rmdir_if_empty(self.repo, d)
 
 
 def toplevel():
@@ -153,30 +130,32 @@ def _conflict_text(local, upstream_data, tag):
     return (f"<<<<<<< local (overlay)\n{nl(a)}=======\n{nl(b)}>>>>>>> upstream {tag}\n").encode("utf-8")
 
 
-def _read(path):
-    with open(path, "rb") as f:
-        return f.read()
-
-
 def plan(repo, pin, new_files, tag, allow_conflicts, log):
-    """Decide every change before making any. new_files: {rel: (bytes, mode)}.
-    Returns (writes {rel: (bytes, mode)}, removes [rel], kept exceptions, conflicts)."""
+    """Decide every change before making any. new_files: {rel: (bytes, mode)}. Local files are read with
+    up.read_regular (no link followed; a link, directory or other non-regular file at a pinned path is refused).
+    Returns (writes {rel: (bytes, mode)}, removes [rel], kept exceptions, conflicts, expect {rel: bytes}): expect
+    holds, for every upstream-owned path, the exact bytes it must have once the writes are done (the release bytes,
+    a kept exception's local bytes, or the inline conflict text), which stage_pinned verifies in the index."""
     old_paths = set(pin["paths"]) if pin else set()
     exc = {e["path"]: e for e in pin["exceptions"]} if pin else {}
     for rel in sorted(old_paths | set(new_files) | set(exc)):
         up.safe_path(repo, rel)                                     # all paths checked before any change
-    now, writes, removes, kept, conflicts = up.now_utc(), {}, [], [], []
+    now, writes, removes, kept, conflicts, expect = up.now_utc(), {}, [], [], [], {}
     for rel in sorted(old_paths - set(new_files)):
         if rel in exc:
             log(f"note: {rel} left upstream; its exception is dropped")
-        if os.path.lexists(os.path.join(repo, rel)):
+        if up.lexists_nofollow(repo, rel):
             removes.append(rel)
     for rel in sorted(new_files):
         data, mode = new_files[rel]
-        dst = os.path.join(repo, rel)
-        if os.path.isdir(dst):
-            raise up.UpstreamError(f"{rel}: a local directory sits where upstream has a file")
-        cur = _read(dst) if os.path.isfile(dst) else None
+        try:
+            got = up.read_regular(repo, rel, missing_ok=True)
+        except up.UpstreamError as e:
+            if "a directory" in str(e):
+                raise up.UpstreamError(f"{rel}: a local directory sits where upstream has a file")
+            raise
+        cur, cur_mode = got if got is not None else (None, None)
+        expect[rel] = data
         if rel in exc:
             e = exc[rel]
             if cur == data:
@@ -187,50 +166,52 @@ def plan(repo, pin, new_files, tag, allow_conflicts, log):
             elif cur is not None and up.sha256_bytes(cur) == e["sha256"]:
                 log(f"note: {rel}: kept the local fix under its exception (expires {e['expires']})")
                 kept.append(e)
+                expect[rel] = cur
             else:
                 conflicts.append(f"{rel}: differs from both upstream {tag} and the sha256 its exception covers")
                 kept.append(e)
                 txt = _conflict_text(cur or b"", data, tag)
                 if allow_conflicts and txt is not None:
                     writes[rel] = (txt, None)
+                expect[rel] = writes[rel][0] if rel in writes else cur
             continue
         if rel not in old_paths and cur is not None and cur != data:
             conflicts.append(f"{rel}: a local file differs from the new upstream file at the same path")
             txt = _conflict_text(cur, data, tag)
             if allow_conflicts and txt is not None:
                 writes[rel] = (txt, None)
+            expect[rel] = writes[rel][0] if rel in writes else cur
             continue
-        if cur != data or (mode is not None and (os.stat(dst).st_mode & 0o777) != mode):
+        if cur != data or (mode is not None and cur_mode != mode):
             writes[rel] = (data, mode)
-    return writes, removes, kept, conflicts
+    return writes, removes, kept, conflicts, expect
 
 
 def vendor_files(manifest, kind, tree):
     files, src = up.kind_files(manifest, kind)
     out = {}
     for rel, sha in files.items():
-        p = up.safe_path(os.path.join(tree, src), rel)
-        data = _read(p)
+        data, mode = up.read_regular(os.path.join(tree, src), rel)
         if up.sha256_bytes(data) != sha:
             raise up.UpstreamError(f"{rel}: release content does not match its manifest digest")
-        out[rel] = (data, os.stat(p).st_mode & 0o777)
+        out[rel] = (data, mode)
     return out
 
 
 def copier_files(repo, slug, answers, snapshot, tag, workdir):
-    ap = up.safe_path(repo, answers)
-    if not os.path.isfile(ap):
+    """The answers file is read once (no link followed) and that one reading is checked, rendered and written back."""
+    up.safe_path(repo, answers)
+    got = up.read_regular(repo, answers, missing_ok=True)
+    if got is None:
         raise up.UpstreamError(f"{answers} is missing: seed it first with "
                                f"python3 -m copier copy --vcs-ref <tag> -a {answers} <source> .")
-    src = up.read_answers(ap).get("_src_path")
+    data = up.parse_answers(got[0], answers)
+    src = data.get("_src_path")
     if not up.src_matches(src, slug):
         raise up.UpstreamError(f"{answers}: _src_path {src!r} is not the pinned upstream {slug}")
-    render, paths = up.copier_render(snapshot, tag, ap, answers, workdir)
-    out = {}
-    for rel in paths:
-        p = os.path.join(render, rel)
-        out[rel] = (_read(p), os.stat(p).st_mode & 0o777)
-    answers_bytes = up.answers_for_repo(os.path.join(render, answers), ap)
+    render, paths = up.copier_render(snapshot, tag, data, answers, workdir)
+    out = {rel: up.read_regular(render, rel) for rel in paths}
+    answers_bytes = up.answers_for_repo(render, answers, src)
     return out, answers_bytes
 
 
@@ -315,7 +296,7 @@ def main(argv=None):
             if pin and set(overlay) & set(pin["paths"]):        # newly marked overlay: no longer upstream-owned
                 pin = dict(pin, paths=[p for p in pin["paths"] if p not in overlay],
                            exceptions=[e for e in pin["exceptions"] if e["path"] not in overlay])
-            writes, removes, kept, conflicts = plan(repo, pin, new_files, a.tag, a.allow_conflicts, log)
+            writes, removes, kept, conflicts, expect = plan(repo, pin, new_files, a.tag, a.allow_conflicts, log)
             if mechanism == "copier":
                 conflicts += [c for c in up.conflict_hits(repo, []) if c not in conflicts]   # stray .rej files
             if conflicts and not a.allow_conflicts:
@@ -342,15 +323,18 @@ def main(argv=None):
             if overlay:
                 new["overlay"] = overlay
             up.validate_pin(new)
-            txn.write(up.PIN_NAME, (json.dumps(new, indent=2) + "\n").encode("utf-8"))
+            pin_bytes = (json.dumps(new, indent=2) + "\n").encode("utf-8")
+            txn.write(up.PIN_NAME, pin_bytes)
             txn.write(up.PIN_MANIFEST_COPY, mbytes)
-            hook = os.path.join(repo, "tools", "upstream", "post-update")
-            if os.path.isfile(hook):
-                r = subprocess.run([hook], cwd=repo, env=dict(os.environ, UPSTREAM_TAG=a.tag))
-                if r.returncode:
-                    raise up.UpstreamError(f"tools/upstream/post-update failed ({r.returncode})")
+            hfd = open_hook(repo)
+            if hfd is not None:
+                rc = run_hook(hfd, repo, dict(os.environ, UPSTREAM_TAG=a.tag))
+                if rc:
+                    raise up.UpstreamError(f"tools/upstream/post-update failed ({rc})")
             up.git(repo, "add", "-A")
-            stage_pinned(repo, [*new["paths"], up.PIN_NAME, up.PIN_MANIFEST_COPY, *extra])
+            want = {rel: expect[rel] for rel in new["paths"]}
+            want.update({up.PIN_NAME: pin_bytes, up.PIN_MANIFEST_COPY: mbytes, **extra})
+            stage_pinned(repo, want)
             has_id = up.git(repo, "config", "user.email", check=False).strip()
             title = f"upgrade to {a.tag}" if pin else f"adopt upstream {a.tag}"
             body = f"{title}\n\nUpstream: {slug}@{commit}\nManifest sha256: {new['manifest_sha256']}\n"
@@ -371,24 +355,107 @@ def main(argv=None):
     return 3 if conflicts else 0
 
 
-def stage_pinned(repo, rels):
-    """Stage every upstream-owned file even when the consumer's .gitignore matches it (git add -f, literal paths),
-    then verify each one is in the index with exactly the bytes on disk, so the commit can never pin a file that is
-    ignored, untracked or missing (a missing file fails the update)."""
-    rels = sorted(set(rels))
+HOOK = "tools/upstream/post-update"
+
+
+def open_hook(repo):
+    """An O_RDONLY descriptor of the consumer's post-update hook, or None when there is none. The path is walked with
+    O_NOFOLLOW and the opened file must be a regular file (fstat): a link at the hook or on its path, or any other kind
+    of file, is refused. The caller runs the hook through this descriptor (run_hook), never by its path again."""
+    try:
+        fd, leaf = up.open_parent(os.path.abspath(repo), HOOK)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise up.UpstreamError(f"{HOOK}: a folder on its path is a symbolic link or not a directory; refusing it")
+    try:
+        try:
+            hfd = os.open(leaf, os.O_RDONLY | up.NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0),
+                          dir_fd=fd)
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            st = None
+            try:
+                st = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+            except OSError:
+                pass
+            what = up._kind(st) if st is not None else type(e).__name__
+            raise up.UpstreamError(f"{HOOK}: is {what}, not a regular file; refusing to run it")
+    finally:
+        os.close(fd)
+    st = os.fstat(hfd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(hfd)
+        raise up.UpstreamError(f"{HOOK}: is {up._kind(st)}, not a regular file; refusing to run it")
+    return hfd
+
+
+def run_hook(hfd, repo, env):
+    """Run the hook from its open descriptor (/dev/fd/N, inherited by the child), so the file that was checked is the
+    file that runs, whatever happens to the path meanwhile; a script's interpreter reads the same descriptor. The hook
+    runs at the repository root with UPSTREAM_HOOK set to its path there."""
+    os.set_blocking(hfd, True)
+    try:
+        return subprocess.run([f"/dev/fd/{hfd}"], cwd=repo, pass_fds=(hfd,),
+                              env=dict(env, UPSTREAM_HOOK=HOOK)).returncode
+    finally:
+        os.close(hfd)
+
+
+def stage_pinned(repo, expected):
+    """Stage every upstream-owned file even when the consumer's .gitignore matches it (git add -f, literal paths) and
+    prove the commit pins exactly the verified bytes. expected: {rel: bytes} for every pinned path, the pin, its
+    manifest copy and (Copier) the answers file.
+
+    Before staging, each path (and every folder on it) is checked without following links: it must be a regular file
+    holding exactly the expected bytes (a symbolic link, directory, FIFO or other file is refused, so a post-update
+    hook cannot swap a pinned file for a link). After staging, `git ls-files -s` must show one stage-0 entry per path
+    with mode 100644 or 100755 (never 120000 symlink or 160000 gitlink) whose blob id equals
+    `git hash-object --no-filters` of the expected bytes, and the file on disk must still hold those bytes."""
+    if not isinstance(expected, dict):
+        raise TypeError("stage_pinned needs {path: expected bytes}")
+    rels = sorted(expected)
+    missing, bad = [], []
+    for rel in rels:
+        got = up.read_regular(repo, rel, missing_ok=True)       # UpstreamError for a link or non-regular file
+        if got is None:
+            missing.append(rel)
+        elif got[0] != expected[rel]:
+            bad.append(rel)
+    if missing:
+        raise up.UpstreamError("pinned file missing after the update: " + ", ".join(missing[:5]))
+    if bad:
+        raise up.UpstreamError("pinned file does not hold the verified bytes after the update: " + ", ".join(bad[:5]))
     for i in range(0, len(rels), 200):                              # keep each command line short
-        missing = [r for r in rels[i:i + 200] if not os.path.isfile(os.path.join(repo, r))]
-        if missing:
-            raise up.UpstreamError("pinned file missing after the update: " + ", ".join(missing[:5]))
         up.run(["git", "-C", repo, "--literal-pathspecs", "add", "-f", "--", *rels[i:i + 200]])
-    tracked = set(up.git(repo, "ls-files", "-z").split("\0"))
-    untracked = [r for r in rels if r not in tracked]
+    entries = {}
+    for i in range(0, len(rels), 200):
+        out = up.git(repo, "--literal-pathspecs", "ls-files", "-s", "-z", "--", *rels[i:i + 200])
+        for rec in out.split("\0"):
+            if not rec:
+                continue
+            meta, path = rec.split("\t", 1)
+            mode, blob, stage_no = meta.split()
+            entries.setdefault(path, []).append((mode, blob, stage_no))
+    untracked = [r for r in rels if r not in entries]
     if untracked:
         raise up.UpstreamError("pinned file not tracked after staging: " + ", ".join(untracked[:5]))
-    for i in range(0, len(rels), 200):
-        if up.run(["git", "-C", repo, "--literal-pathspecs", "diff", "--quiet", "--", *rels[i:i + 200]],
-                  check=False).returncode:
-            raise up.UpstreamError("a pinned file differs from what was staged")
+    for rel in rels:
+        ents = entries[rel]
+        if len(ents) != 1 or ents[0][2] != "0":
+            raise up.UpstreamError(f"{rel}: the index holds a conflicted or duplicate entry after staging")
+        mode, blob, _ = ents[0]
+        if mode not in ("100644", "100755"):
+            raise up.UpstreamError(f"{rel}: staged as mode {mode}, not a regular file (100644/100755); refusing to pin it")
+        want = up.run(["git", "-C", repo, "hash-object", "--no-filters", "--stdin"],
+                      input=expected[rel]).stdout.decode().strip()
+        if blob != want:
+            raise up.UpstreamError(f"{rel}: the staged blob is not the verified bytes (a .gitattributes filter or a "
+                                   "change during staging); refusing to pin it")
+        got = up.read_regular(repo, rel, missing_ok=True)
+        if got is None or got[0] != expected[rel]:
+            raise up.UpstreamError(f"{rel}: changed on disk while it was staged; refusing to pin it")
 
 
 def _is_sha(s):

@@ -17,7 +17,7 @@ Paths listed in the pin's optional "overlay" are the consumer's own and are neve
 Copy this file with upstream.py into tools/upstream/ of your repo (overlay); the reusable workflow
 .github/workflows/upstream-drift.yml in personal-agent-harness runs it.
 """
-import argparse, os, shutil, sys, tempfile
+import argparse, os, sys, tempfile
 sys.dont_write_bytecode = True                   # never leave __pycache__ in the consumer's tree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import upstream as up
@@ -34,23 +34,16 @@ def check_vendor(repo, pin, manifest, active):
         if rel in active:
             continue
         try:
-            p = up.safe_path(repo, rel)
+            up.safe_path(repo, rel)
+            got = up.read_regular(repo, rel, missing_ok=True)       # a link or non-regular file is an error
         except up.UpstreamError as e:
             errs.append(str(e))
             continue
-        if not os.path.isfile(p):
+        if got is None:
             errs.append(f"{rel}: upstream-owned file is missing")
-        elif up.sha256_file(p) != sha:
+        elif up.sha256_bytes(got[0]) != sha:
             errs.append(f"{rel}: differs from upstream {pin['tag']} and has no exception")
     return errs
-
-
-def _answers_commit(path):
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("_commit:"):
-                return line.split(":", 1)[1].strip().strip("'\"")
-    return None
 
 
 def check_copier(repo, pin, active):
@@ -58,10 +51,11 @@ def check_copier(repo, pin, active):
     answers, lay it over a temporary copy of the repo and `git diff --exit-code` the upstream-owned paths."""
     errs = []
     answers = pin.get("answers_file") or up.DEFAULT_ANSWERS
-    ap = up.safe_path(repo, answers)
-    if not os.path.isfile(ap):
+    up.safe_path(repo, answers)
+    got = up.read_regular(repo, answers, missing_ok=True)          # read once, no link followed
+    if got is None:
         return [f"{answers}: missing"]
-    data = up.read_answers(ap)
+    data = up.parse_answers(got[0], answers)
     if data.get("_commit") != pin["tag"]:
         errs.append(f"{answers}: _commit is {data.get('_commit')!r}, pin is {pin['tag']}")
     if not up.src_matches(data.get("_src_path"), pin["repo"]):
@@ -71,7 +65,7 @@ def check_copier(repo, pin, active):
         if commit != pin["commit"] or up.sha256_bytes(mbytes) != pin["manifest_sha256"]:
             return errs + [f"{pin['tag']} no longer resolves to the pinned commit and manifest (moved tag)"]
         try:
-            render, rendered = up.copier_render(os.path.join(t, "git"), pin["tag"], ap, answers, t)
+            render, rendered = up.copier_render(os.path.join(t, "git"), pin["tag"], data, answers, t)
         except up.UpstreamError as e:
             return errs + [f"copier recopy failed: {e}"]
         overlay = up.overlay_of(pin)
@@ -80,12 +74,17 @@ def check_copier(repo, pin, active):
             errs.append(f"{up.PIN_NAME}: paths differ from what {pin['tag']} renders (run update.sh again)")
         dst = os.path.join(t, "copy")
         os.makedirs(dst)
+        owned = set(pin["paths"]) | {answers}
         for rel in up.tracked_files(repo):
-            s = os.path.join(repo, rel)
-            if os.path.isfile(s) and not os.path.islink(s):
-                d = os.path.join(dst, rel)
-                os.makedirs(os.path.dirname(d), exist_ok=True)
-                shutil.copy2(s, d)
+            try:                                                    # never follows a link; reads what it checked
+                got = up.read_regular(repo, rel, missing_ok=True)
+            except up.UpstreamError as e:
+                if rel in owned:                                    # an upstream-owned path must be a regular file
+                    errs.append(str(e))
+                continue                                            # the repo's own links etc. are not compared
+            if got is None:
+                continue
+            up.write_regular(dst, rel, got[0], got[1], mkdirs=True)
         up.run(["git", "init", "-q", dst])
         up.run(["git", "-C", dst, "add", "-A"])
         up.run(["git", "-C", dst, "-c", "user.name=drift", "-c", "user.email=drift@example.com",
@@ -98,8 +97,8 @@ def check_copier(repo, pin, active):
             if os.path.isdir(d):
                 errs.append(f"{rel}: a directory sits where upstream renders a file")
                 continue
-            os.makedirs(os.path.dirname(d), exist_ok=True)
-            shutil.copy2(os.path.join(render, rel), d)
+            data, mode = up.read_regular(render, rel)
+            up.write_regular(dst, rel, data, mode, mkdirs=True)
         if not paths:
             return errs
         up.run(["git", "-C", dst, "add", "-A"])
@@ -123,13 +122,12 @@ def main(argv=None):
         if pin is None:
             print(f"drift_check: no {up.PIN_NAME}; this repository does not pin an upstream release")
             return 1
-        mp = os.path.join(repo, up.PIN_MANIFEST_COPY)
-        if not os.path.isfile(mp):
+        got = up.read_regular(repo, up.PIN_MANIFEST_COPY, missing_ok=True)   # a link or non-regular file is an error
+        if got is None:
             errs.append(f"{up.PIN_MANIFEST_COPY}: missing")
             manifest = None
         else:
-            with open(mp, "rb") as f:
-                mbytes = f.read()
+            mbytes = got[0]
             if up.sha256_bytes(mbytes) != pin["manifest_sha256"]:
                 errs.append(f"{up.PIN_MANIFEST_COPY}: does not match manifest_sha256 in {up.PIN_NAME}")
                 manifest = None

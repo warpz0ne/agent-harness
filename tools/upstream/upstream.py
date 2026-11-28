@@ -12,7 +12,7 @@ Terms
   overlay     optional pin list of release paths the consumer owns instead (its own AGENTS.md, README.md, ...): an
               update never writes or removes them, the drift check skips them, and they need no exception.
 """
-import datetime as _dt, fnmatch, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import datetime as _dt, errno, fnmatch, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
 
 MANIFEST_NAME = "UPSTREAM-MANIFEST.json"
 PIN_NAME = ".upstream.json"
@@ -47,12 +47,12 @@ def sha256_bytes(b):
 
 
 def sha256_file(path):
-    with open(path, "rb") as f:
-        return sha256_bytes(f.read())
+    """SHA-256 of the regular file at path; a symbolic link or any other kind of file is an error, never followed."""
+    return sha256_bytes(read_regular(os.path.dirname(os.path.abspath(path)), os.path.basename(path))[0])
 
 
-def run(cmd, cwd=None, check=True, env=None):
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, env=env)
+def run(cmd, cwd=None, check=True, env=None, input=None):
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, env=env, input=input)
     if check and r.returncode:
         raise UpstreamError(f"{' '.join(cmd[:4])} failed ({r.returncode}): "
                             + r.stderr.decode(errors='replace').strip()[-2000:])
@@ -83,8 +83,11 @@ def walk_files(root):
             rel = os.path.relpath(p, root).replace(os.sep, "/")
             if n.endswith(SKIP_SUFFIXES):
                 continue
-            if os.path.islink(p):
+            st = os.lstat(p)
+            if stat.S_ISLNK(st.st_mode):
                 raise UpstreamError(f"symbolic link in release tree: {rel}")
+            if not stat.S_ISREG(st.st_mode):
+                raise UpstreamError(f"not a regular file in release tree: {rel}")
             out.append(rel)
     for d, dirs, _ in os.walk(root):
         for x in dirs:
@@ -112,7 +115,7 @@ def build_manifest(root):
                 if is_local_overlay(rel):
                     raise UpstreamError(f"{src}/{rel}: *.local.* names are reserved for consumer overlays")
                 if any(glob_match(rel, g) for g in include):
-                    files[rel] = sha256_file(os.path.join(base, rel))
+                    files[rel] = sha256_bytes(read_regular(base, rel)[0])
         kinds[kind] = {"source": src, "include": include, "files": files}
     return {"schema": 1, "repo": DEFAULT_REPO, "kinds": kinds}
 
@@ -152,11 +155,13 @@ def now_utc():
 
 
 def load_pin(repo):
-    p = os.path.join(repo, PIN_NAME)
-    if not os.path.exists(p):
+    """The validated pin, or None when there is none. A pin that is a symbolic link or not a regular file is an error."""
+    got = read_regular(repo, PIN_NAME, missing_ok=True)
+    if got is None:
         return None
-    with open(p, "rb") as f:
-        pin = load_json_bytes(f.read(), PIN_NAME)
+    pin = load_json_bytes(got[0], PIN_NAME)
+    if not isinstance(pin, dict):
+        raise UpstreamError(f"{PIN_NAME} is not a JSON object")
     validate_pin(pin)
     return pin
 
@@ -203,9 +208,7 @@ def validate_pin(pin):
 
 def write_pin(repo, pin):
     validate_pin(pin)
-    with open(os.path.join(repo, PIN_NAME), "w", encoding="utf-8") as f:
-        json.dump(pin, f, indent=2, sort_keys=False)
-        f.write("\n")
+    write_regular(repo, PIN_NAME, (json.dumps(pin, indent=2, sort_keys=False) + "\n").encode("utf-8"))
 
 
 # ---------- fetching a release ----------
@@ -230,12 +233,10 @@ def fetch_release(url, tag, workdir):
     p = subprocess.run(["tar", "-x", "-C", tree], input=arch, capture_output=True)
     if p.returncode:
         raise UpstreamError("could not unpack the release: " + p.stderr.decode(errors="replace"))
-    mpath = os.path.join(tree, MANIFEST_NAME)
-    if not os.path.isfile(mpath):
+    got = read_regular(tree, MANIFEST_NAME, missing_ok=True)
+    if got is None:
         raise UpstreamError(f"{tag} has no {MANIFEST_NAME}; it cannot be pinned (first pinnable release is v0.2.0)")
-    with open(mpath, "rb") as f:
-        mbytes = f.read()
-    return commit, tree, mbytes
+    return commit, tree, got[0]
 
 
 def verify_release(tree, mbytes, tag):
@@ -261,14 +262,12 @@ def conflict_hits(repo, paths):
             hits.append(f"{rel}: leftover {rel.rsplit('.', 1)[1]} file from a merge or Copier update")
     for rel in paths:
         try:
-            p = safe_path(repo, rel)
+            got = read_regular(repo, rel, missing_ok=True)
         except UpstreamError as e:
             hits.append(str(e))
             continue
-        if os.path.isfile(p):
-            with open(p, "rb") as f:
-                if CONFLICT_RE.search(f.read()):
-                    hits.append(f"{rel}: unresolved conflict markers")
+        if got is not None and CONFLICT_RE.search(got[0]):
+            hits.append(f"{rel}: unresolved conflict markers")
     return hits
 
 
@@ -287,14 +286,14 @@ def exception_status(pin, repo):
             errs.append(f"{e['path']}: exception expired {e['expires']} ({e['reason']}); upstream the fix or reclassify it")
             continue
         try:
-            p = safe_path(repo, e["path"])
+            got = read_regular(repo, e["path"], missing_ok=True)
         except UpstreamError as x:
             errs.append(str(x))
             continue
-        if not os.path.isfile(p):
+        if got is None:
             errs.append(f"{e['path']}: exception listed but the file is missing")
             continue
-        if sha256_file(p) != e["sha256"]:
+        if sha256_bytes(got[0]) != e["sha256"]:
             errs.append(f"{e['path']}: file differs from the sha256 its exception covers")
             continue
         active.add(e["path"])
@@ -343,6 +342,151 @@ def safe_path(repo, rel):
     return full
 
 
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+DIRFLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+_LINK_ERRNOS = (errno.ELOOP, errno.ENOTDIR, getattr(errno, "EMLINK", errno.ELOOP))
+
+
+def open_parent(root, rel, mkdirs=False, made=None):
+    """(fd of rel's parent directory, leaf name), reached one directory at a time from root with O_NOFOLLOW
+    (openat-style), so a symbolic link anywhere on the path fails instead of being followed, even one that appears
+    after a safe_path check. mkdirs creates missing folders (each one's relative path appended to made). Caller
+    closes the fd."""
+    parts = check_rel(rel)
+    fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))   # the anchor
+    try:
+        for i, p in enumerate(parts[:-1]):
+            try:
+                nfd = os.open(p, DIRFLAGS, dir_fd=fd)
+            except FileNotFoundError:
+                if not mkdirs:
+                    raise
+                os.mkdir(p, 0o777, dir_fd=fd)
+                if made is not None:
+                    made.append("/".join(parts[:i + 1]))
+                nfd = os.open(p, DIRFLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, parts[-1]
+
+
+def _kind(st):
+    m = st.st_mode
+    return ("a symbolic link" if stat.S_ISLNK(m) else "a directory" if stat.S_ISDIR(m) else "not a regular file")
+
+
+def read_regular(root, rel, missing_ok=False):
+    """(bytes, mode & 0o777) of the regular file rel under root, never following a link at the file or on its path.
+    The file is lstat-ed, opened O_NOFOLLOW|O_NONBLOCK and fstat-ed; it must be the same regular file both times (no
+    check-then-use gap). Missing: None when missing_ok, else UpstreamError. A link, directory, FIFO, device or socket
+    at rel, or a link or file on its path, is an UpstreamError."""
+    try:
+        fd, leaf = open_parent(os.path.abspath(root), rel)
+    except FileNotFoundError:
+        if missing_ok:
+            return None
+        raise UpstreamError(f"{rel}: missing")
+    except OSError as e:
+        if e.errno in _LINK_ERRNOS:
+            raise UpstreamError(f"{rel}: a folder on its path is a symbolic link or not a directory; refusing to follow it")
+        raise
+    try:
+        try:
+            st = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            if missing_ok:
+                return None
+            raise UpstreamError(f"{rel}: missing")
+        if not stat.S_ISREG(st.st_mode):
+            raise UpstreamError(f"{rel}: is {_kind(st)}; refusing to use it" if stat.S_ISLNK(st.st_mode)
+                                else f"{rel}: is {_kind(st)}, not a regular file")
+        try:
+            f = os.open(leaf, os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0),
+                        dir_fd=fd)
+        except OSError as e:
+            if e.errno in _LINK_ERRNOS:
+                raise UpstreamError(f"{rel}: became a symbolic link while being read; refusing to follow it")
+            raise
+    finally:
+        os.close(fd)
+    with os.fdopen(f, "rb") as fh:
+        st2 = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st2.st_mode) or (st2.st_dev, st2.st_ino) != (st.st_dev, st.st_ino):
+            raise UpstreamError(f"{rel}: changed while being read; refusing to use it")
+        return fh.read(), st2.st_mode & 0o777
+
+
+def lexists_nofollow(root, rel):
+    """True when something (any kind, a link included) sits at rel under root, found without following a link on
+    the path; a link or non-directory on the path counts as not there (nothing beyond it is ever looked at)."""
+    try:
+        fd, leaf = open_parent(os.path.abspath(root), rel)
+    except OSError:
+        return False
+    try:
+        os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def rmdir_if_empty(root, rel):
+    """Remove the folder rel under root if it is a real, empty directory, reached and inspected only through
+    descriptors opened with O_NOFOLLOW (a link at rel or on its path is never followed: nothing outside root is
+    listed or removed). True when it was removed."""
+    try:
+        fd, leaf = open_parent(os.path.abspath(root), rel)
+    except OSError:
+        return False
+    try:
+        try:
+            dfd = os.open(leaf, DIRFLAGS, dir_fd=fd)                 # fails on a link or a non-directory
+        except OSError:
+            return False
+        try:
+            if os.listdir(dfd):
+                return False
+        finally:
+            os.close(dfd)
+        try:
+            os.rmdir(leaf, dir_fd=fd)                                # never removes through a link (ENOTDIR)
+        except OSError:
+            return False
+        return True
+    finally:
+        os.close(fd)
+
+
+def write_regular(root, rel, data, mode=None, mkdirs=False, made=None):
+    """Write data to rel under root without following a link at the file or on its path (O_NOFOLLOW at every step);
+    whatever is opened must be a regular file (a FIFO or device is refused before anything is written). An existing
+    file with other hard links is replaced by a new file instead of being written through, so no other name for the
+    same bytes (inside or outside the repository) ever changes."""
+    flags = os.O_WRONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd, leaf = open_parent(os.path.abspath(root), rel, mkdirs=mkdirs, made=made)
+    try:
+        f = os.open(leaf, flags | os.O_CREAT, 0o666, dir_fd=fd)
+        st = os.fstat(f)
+        if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+            os.close(f)
+            os.unlink(leaf, dir_fd=fd)
+            f = os.open(leaf, flags | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=fd)
+    finally:
+        os.close(fd)
+    with os.fdopen(f, "wb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise UpstreamError(f"{rel}: not a regular file; refusing to write it")
+        fh.truncate(0)
+        fh.write(data)
+        if mode is not None:
+            os.fchmod(fh.fileno(), mode)
+
+
 # ---------- Copier ----------
 
 def copier_cmd():
@@ -360,27 +504,34 @@ def src_matches(src, slug):
     return s in (f"gh:{slug}", f"https://github.com/{slug}", f"git+https://github.com/{slug}")
 
 
-def read_answers(path):
+def parse_answers(raw, name):
+    """The Copier answers mapping from the file's bytes (read once, with read_regular, by the caller)."""
     import yaml                                         # ships with Copier
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    try:
+        data = yaml.safe_load(raw.decode("utf-8")) or {}
+    except (UnicodeDecodeError, yaml.YAMLError) as e:
+        raise UpstreamError(f"{name} is not valid YAML: {e}")
     if not isinstance(data, dict):
-        raise UpstreamError(f"{os.path.basename(path)} is not a mapping")
+        raise UpstreamError(f"{name} is not a mapping")
     return data
 
 
-def copier_render(snapshot, tag, answers_path, answers_name, workdir):
+def read_answers(root, rel):
+    """The answers mapping of root/rel, read without following links (missing, a link or not a regular file: error)."""
+    return parse_answers(read_regular(root, rel)[0], rel)
+
+
+def copier_render(snapshot, tag, answers, answers_name, workdir):
     """Render the release from the verified local snapshot (never the answers file's own source): a throwaway repo
-    holding only the answers file, its _src_path pointed at the snapshot, then `copier recopy --vcs-ref tag`.
-    Returns (render_dir, rendered relative paths without the answers file)."""
+    holding only the answers (the mapping the caller read once), _src_path pointed at the snapshot, then
+    `copier recopy --vcs-ref tag`. Returns (render_dir, rendered relative paths without the answers file)."""
     import yaml
-    data = read_answers(answers_path)
+    data = dict(answers)
     data["_src_path"] = snapshot
     dst = os.path.join(workdir, "render")
     os.makedirs(dst)
-    with open(os.path.join(dst, answers_name), "w", encoding="utf-8") as f:
-        f.write("# Changes here will be overwritten by Copier; do not edit by hand.\n")
-        yaml.safe_dump(data, f, sort_keys=True)
+    write_regular(dst, answers_name, ("# Changes here will be overwritten by Copier; do not edit by hand.\n"
+                                      + yaml.safe_dump(data, sort_keys=True)).encode("utf-8"), mkdirs=True)
     run(["git", "init", "-q", dst])
     run(["git", "-C", dst, "add", "-A"])
     run(["git", "-C", dst, "-c", "user.name=u", "-c", "user.email=u@example.com", "commit", "-qm", "answers"])
@@ -390,10 +541,11 @@ def copier_render(snapshot, tag, answers_path, answers_name, workdir):
     return dst, paths
 
 
-def answers_for_repo(rendered_answers, original_answers):
-    """The rendered answers file with _src_path restored to the repo's own source (the snapshot path is temporary)."""
+def answers_for_repo(render, answers_name, src_path):
+    """The rendered answers file with _src_path restored to the repo's own source (the value read, and checked, from
+    the repo's answers file at the start; the snapshot path is temporary)."""
     import yaml
-    data = read_answers(rendered_answers)
-    data["_src_path"] = read_answers(original_answers).get("_src_path")
+    data = read_answers(render, answers_name)
+    data["_src_path"] = src_path
     return ("# Changes here will be overwritten by Copier; do not edit by hand.\n"
             + yaml.safe_dump(data, sort_keys=True)).encode("utf-8")

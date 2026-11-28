@@ -67,9 +67,23 @@ class Guard(unittest.TestCase):
             rel = os.path.relpath(p, FRAMEWORK)
             if rel.split(os.sep)[0] == "tests": continue
             for i, line in enumerate(lines_of(p), 1):
-                for label, m in g.scan_forbidden(line):
+                for label, m in g.scan_forbidden(pt.mask_action_pins(rel, line)):  # workflow templates' action pins only
                     if (label, m) not in ALLOWED_SHAPES: hits.append(f"{rel}:{i}: forbidden identifier ({label}): {m[:40]!r}")
         self.assertEqual(hits, [], "\n".join(hits[:40]))
+
+    def test_only_workflow_template_action_pins_are_masked(self):
+        sha = "11bd71901bbe5b1630ceea73d27597364c9af683"
+        wf = os.path.join("templates", "workflows", "x.yml")
+        for line in (f"      - uses: actions/checkout@{sha} # v4.2.2", f"    uses: some-org/some.action@{sha}"):
+            self.assertEqual(g.scan_forbidden(pt.mask_action_pins(wf, line)), [], line)
+        for rel, line in ((wf, f"      run: echo {sha}"),                        # not a uses: line
+                          (wf, f"      - uses: actions/checkout@{sha} {sha}"),  # more than the pin on the line
+                          (wf, f"      - uses: actions/checkout@{sha}9"),       # not exactly 40 hex
+                          (wf, f"      - uses: actions/checkout@{sha}  key: {sha}"),
+                          (os.path.join("templates", "workflows", "x.md"), f"- uses: actions/checkout@{sha}"),
+                          (os.path.join("docs", "x.yml"), f"- uses: actions/checkout@{sha}"),
+                          (os.path.join("tools", "templates", "workflows", "x.yml"), f"- uses: a/b@{sha}")):
+            self.assertNotEqual(g.scan_forbidden(pt.mask_action_pins(rel, line)), [], (rel, line))
 
     def test_stop_list_is_generic(self):
         """The stop-list may only hold lowercase dictionary-style words; a private name can never be added to it unnoticed

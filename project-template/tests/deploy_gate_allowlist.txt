@@ -827,6 +827,7 @@ tools/upstream/tests/test_upstream.py | c1 = release(upstream, "v0.1.0", {
 tools/upstream/tests/test_upstream.py | c2 = release(upstream, "v0.2.0", {"personal-memory/framework/tools/a.py": "A = 2\n",
 tools/upstream/tests/test_upstream.py | git(upstream, "tag", "v0.3.0-rc1", "HEAD") # pre-release: never picked
 tools/upstream/tests/test_upstream.py | release(world["up"], "v0.4.0", {"harness/AGENTS.base.md": "rules v4\nload AGENTS.local.md\n"})
+tools/upstream/tests/test_upstream.py | release(world["up"], "v0.2.1", {"personal-memory/framework/b.md": "old doc\n"})
 tools/upstream/tests/test_upstream.py | assert "AGENTS.local.md" not in pin(c)["paths"] and pin(c)["exceptions"] == []
 tools/upstream/tests/test_upstream.py | def test_highest_stable_tag_ignores_prereleases(world):
 tools/upstream/tests/test_upstream.py | assert p["paths"] == ["framework/c.md", "framework/tools/a.py"] and p["exceptions"] == []

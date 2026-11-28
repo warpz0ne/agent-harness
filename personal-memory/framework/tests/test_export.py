@@ -35,6 +35,19 @@ class Export(unittest.TestCase):
         self.assertNotIn("framework", names); self.assertNotIn(".git", names)
         self.assertNotIn("AGENTS.md", names)                  # root pointer files of the memory repository stay behind
 
+    def test_action_pin_mask_never_hides_private_tokens(self):
+        """The mask covers the identifier scan only: a private name or amount inside a masked action pin is still a hit."""
+        sha = "11bd71901bbe5b1630ceea73d27597364c9af683"
+        with tempfile.TemporaryDirectory() as t:
+            os.makedirs(os.path.join(t, "templates", "workflows"))
+            with open(os.path.join(t, "templates", "workflows", "x.yml"), "w", encoding="utf-8") as f:
+                f.write(f"      - uses: zebulon/checkout@{sha} # v4.2.2\n")
+            self.assertEqual(ex.scan(t, {"names": set(), "dates": set(), "amounts": set()}), [])   # pin alone: no hit
+            hits = ex.scan(t, {"names": {"zebulon"}, "dates": set(), "amounts": {"27597364"}})
+            self.assertTrue(any("private name 'zebulon'" in h for h in hits), hits)
+            self.assertTrue(any("private amount '27597364'" in h for h in hits), hits)
+            self.assertFalse(any("identifier" in h for h in hits), hits)
+
     def test_failed_export_leaves_nothing_behind(self):
         log, real = [], (ex.scan, ex.tracked_files, ex.run_tests)
         ex.scan = lambda target, tokens: ["notes.md:1: forced hit"]

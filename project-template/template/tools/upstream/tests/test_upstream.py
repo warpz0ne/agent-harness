@@ -570,10 +570,244 @@ def test_stage_pinned_unit(tmp_path):
     write(tmp_path, ".gitignore", "ign/\n")
     write(tmp_path, "ign/a[1].txt", "x\n")                          # ignored, and a glob character in the name
     write(tmp_path, "ign/a1.txt", "y\n")
-    upd.stage_pinned(str(tmp_path), ["ign/a[1].txt"])
+    upd.stage_pinned(str(tmp_path), {"ign/a[1].txt": b"x\n"})
     assert git(tmp_path, "ls-files").stdout.split() == ["ign/a[1].txt"]   # literal path: a1.txt is not staged
-    with pytest.raises(up.UpstreamError):
-        upd.stage_pinned(str(tmp_path), ["ign/missing.txt"])
+    with pytest.raises(up.UpstreamError, match="missing"):
+        upd.stage_pinned(str(tmp_path), {"ign/missing.txt": b""})
+    with pytest.raises(up.UpstreamError, match="verified bytes"):  # bytes on disk are not the expected ones
+        upd.stage_pinned(str(tmp_path), {"ign/a1.txt": b"other\n"})
+    with pytest.raises(TypeError):
+        upd.stage_pinned(str(tmp_path), ["ign/a1.txt"])
+
+
+def test_stage_pinned_refuses_links_and_other_files(tmp_path):
+    git(tmp_path, "init", "-q")
+    write(tmp_path, "real.txt", "x\n")
+    os.symlink("real.txt", tmp_path / "link.txt")                  # same bytes when followed: still refused
+    with pytest.raises(up.UpstreamError, match="symbolic link"):
+        upd.stage_pinned(str(tmp_path), {"link.txt": b"x\n"})
+    (tmp_path / "d").mkdir()
+    write(tmp_path, "d/f.txt", "x\n")
+    os.symlink("d", tmp_path / "dl")                                # a link on the path
+    with pytest.raises(up.UpstreamError, match="symbolic link"):
+        upd.stage_pinned(str(tmp_path), {"dl/f.txt": b"x\n"})
+    os.mkfifo(tmp_path / "fifo")                                   # refused without blocking on the FIFO
+    with pytest.raises(up.UpstreamError, match="not a regular file"):
+        upd.stage_pinned(str(tmp_path), {"fifo": b""})
+    with pytest.raises(up.UpstreamError, match="directory"):
+        upd.stage_pinned(str(tmp_path), {"d": b""})
+    assert git(tmp_path, "ls-files").stdout == ""                  # nothing was staged
+
+
+def test_stage_pinned_verifies_index_mode_and_blob(tmp_path, monkeypatch):
+    git(tmp_path, "init", "-q")
+    write(tmp_path, "f.txt", "x\n")
+    real_run = up.run
+
+    def add_then_swap_to_link(cmd, *a, **k):                       # the index ends up with a symlink entry
+        r = real_run(cmd, *a, **k)
+        if "add" in cmd:
+            blob = real_run(["git", "-C", str(tmp_path), "hash-object", "-w", "--stdin"], input=b"x\n").stdout.decode().strip()
+            real_run(["git", "-C", str(tmp_path), "update-index", "--cacheinfo", f"120000,{blob},f.txt"])
+        return r
+    monkeypatch.setattr(up, "run", add_then_swap_to_link)
+    with pytest.raises(up.UpstreamError, match="mode 120000"):
+        upd.stage_pinned(str(tmp_path), {"f.txt": b"x\n"})
+    monkeypatch.setattr(up, "run", real_run)
+    git(tmp_path, "rm", "-q", "-f", "--cached", "f.txt")
+    write(tmp_path, ".gitattributes", "*.txt filter=shout\n")      # a clean filter changes what git stores
+    git(tmp_path, "config", "filter.shout.clean", "tr a-z A-Z")
+    with pytest.raises(up.UpstreamError, match="staged blob is not the verified bytes"):
+        upd.stage_pinned(str(tmp_path), {"f.txt": b"x\n"})
+
+
+def test_post_update_hook_swapping_a_pinned_file_for_a_link_is_refused(world, tmp_path):
+    c = world["c"]
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.py").write_text("A = 1\n")                        # identical bytes behind the link
+    hook = c / "tools/upstream/post-update"
+    hook.write_text(f"#!/bin/sh\nrm framework/tools/a.py\nln -s {outside / 'a.py'} framework/tools/a.py\n")
+    hook.chmod(0o755)
+    git(c, "add", "-A"); git(c, "commit", "-qm", "hook")
+    before = _state(c)
+    r = update(c, "v0.1.0", "--init", "personal-memory")
+    assert r.returncode == 1 and "symbolic link" in r.stderr and _state(c) == before
+    assert not (c / ".upstream.json").exists() and (outside / "a.py").read_text() == "A = 1\n"
+    for target in (".upstream.json", ".upstream-manifest.json"):  # the pin and its manifest copy too
+        hook.write_text(f"#!/bin/sh\ncp {target} {outside}/copy\nrm {target}\nln -s {outside}/copy {target}\n")
+        git(c, "commit", "-qam", "hook " + target)
+        before = _state(c)
+        r = update(c, "v0.1.0", "--init", "personal-memory")
+        assert r.returncode == 1 and "symbolic link" in r.stderr and _state(c) == before, (target, r.stderr)
+
+
+def test_post_update_hook_editing_a_pinned_file_is_refused(world):
+    c = world["c"]
+    hook = c / "tools/upstream/post-update"
+    hook.write_text("#!/bin/sh\necho '# edited' >> framework/tools/a.py\n"); hook.chmod(0o755)
+    git(c, "add", "-A"); git(c, "commit", "-qm", "hook")
+    before = _state(c)
+    r = update(c, "v0.1.0", "--init", "personal-memory")
+    assert r.returncode == 1 and "verified bytes" in r.stderr and _state(c) == before
+
+
+def test_post_update_hook_that_is_a_link_is_refused(world, tmp_path):
+    c = world["c"]
+    real = tmp_path / "hook.sh"
+    real.write_text("#!/bin/sh\nexit 0\n"); real.chmod(0o755)
+    os.symlink(real, c / "tools/upstream/post-update")
+    git(c, "add", "-A"); git(c, "commit", "-qm", "linked hook")
+    before = _state(c)
+    r = update(c, "v0.1.0", "--init", "personal-memory")
+    assert r.returncode == 1 and "post-update" in r.stderr and "not a regular file" in r.stderr
+    assert _state(c) == before
+
+
+def test_hook_runs_from_the_checked_descriptor_not_the_path(world, tmp_path):
+    """The hook is opened (no link followed) and checked once; swapping the path afterwards for a link to another
+    script does not change what runs."""
+    c = world["c"]
+    hook = c / "tools/upstream/post-update"
+    hook.write_text("#!/bin/sh\necho checked > ran.txt\n"); hook.chmod(0o755)
+    evil = tmp_path / "evil.sh"
+    evil.write_text("#!/bin/sh\necho swapped > ran.txt\n"); evil.chmod(0o755)
+    hfd = upd.open_hook(str(c))
+    assert hfd is not None
+    os.rename(hook, tmp_path / "old-hook")                         # the path now names a link to another script
+    os.symlink(evil, hook)
+    assert upd.run_hook(hfd, str(c), dict(os.environ)) == 0
+    assert (c / "ran.txt").read_text() == "checked\n"
+    with pytest.raises(up.UpstreamError, match="not a regular file"):
+        upd.open_hook(str(c))
+
+
+def test_folder_cleanup_never_follows_a_replaced_parent(world, tmp_path):
+    """Empty-folder cleanup (after a removal, and on rollback) inspects and removes folders only through no-follow
+    descriptors: a parent swapped for a link to an outside tree never gets an outside folder removed."""
+    c = world["c"]
+    outside = tmp_path / "outside"
+    (outside / "b").mkdir(parents=True)                            # empty, and named like the repo's folder
+    write(c, "a/b/f.txt", "x\n")
+    txn = upd.Txn(str(c))
+    txn._remember("a/b/f.txt")
+    os.rename(c / "a", tmp_path / "old-a")                         # a/ is now a link to outside/
+    os.symlink(outside, c / "a")
+    with pytest.raises((OSError, up.UpstreamError)):                # the removal itself refuses the link
+        txn.remove("a/b/f.txt")
+    assert not up.rmdir_if_empty(str(c), "a/b") and (outside / "b").is_dir()
+    os.unlink(c / "a")
+    txn = upd.Txn(str(c))
+    txn.write("n1/n2/f.txt", b"x\n")                                # creates n1/ and n1/n2/
+    assert txn.dirs == ["n1", "n1/n2"]
+    os.rename(c / "n1", tmp_path / "old-n1")
+    (outside / "n2").mkdir()
+    os.symlink(outside, c / "n1")
+    txn.rollback()
+    assert (outside / "n2").is_dir() and (outside / "b").is_dir()   # nothing outside was removed
+    assert up.lexists_nofollow(str(c), "n1") and not up.lexists_nofollow(str(c), "n1/n2")
+
+
+def test_pinned_file_replaced_by_a_link_is_refused_by_update_and_drift(world, tmp_path):
+    c = world["c"]
+    adopt_v1(world)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    shutil.copy2(c / "framework/b.md", outside / "b.md")             # same bytes: following the link would pass
+    (c / "framework/b.md").unlink()
+    os.symlink(outside / "b.md", c / "framework/b.md")
+    r = drift(c)
+    assert r.returncode == 1 and "framework/b.md: is a symbolic link" in r.stdout
+    git(c, "add", "-A"); git(c, "commit", "-qm", "link")
+    before = _state(c)
+    release(world["up"], "v0.2.1", {"personal-memory/framework/b.md": "old doc\n"})
+    r = update(c, "v0.2.1")
+    assert r.returncode == 2 and "symbolic link" in r.stderr and _state(c) == before
+    assert (outside / "b.md").read_text() == "old doc\n"
+
+
+def test_drift_refuses_linked_pin_and_manifest_copy(world, tmp_path):
+    c = world["c"]
+    adopt_v1(world)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    for name in (".upstream-manifest.json", ".upstream.json"):
+        shutil.copy2(c / name, outside / name)
+        (c / name).unlink()
+        os.symlink(outside / name, c / name)
+        r = drift(c)
+        assert r.returncode == 1 and f"{name}: is a symbolic link" in r.stdout, (name, r.stdout)
+        (c / name).unlink()
+        git(c, "checkout", "--", name)
+    assert drift(c).returncode == 0
+
+
+def test_read_regular_never_follows_or_blocks(tmp_path):
+    write(tmp_path, "d/f.txt", "x\n")
+    assert up.read_regular(str(tmp_path), "d/f.txt")[0] == b"x\n"
+    assert up.read_regular(str(tmp_path), "d/none.txt", missing_ok=True) is None
+    assert up.read_regular(str(tmp_path), "nodir/none.txt", missing_ok=True) is None
+    with pytest.raises(up.UpstreamError, match="missing"):
+        up.read_regular(str(tmp_path), "d/none.txt")
+    os.symlink("d", tmp_path / "dl")
+    os.symlink("f.txt", tmp_path / "d" / "fl")
+    os.mkfifo(tmp_path / "d" / "fifo")
+    for rel, msg in (("dl/f.txt", "symbolic link"), ("d/fl", "symbolic link"), ("d/fifo", "not a regular file"),
+                     ("d", "directory"), ("d/f.txt/x", "not a directory")):
+        with pytest.raises(up.UpstreamError, match=msg):
+            up.read_regular(str(tmp_path), rel)
+    os.symlink(tmp_path / "d" / "f.txt", tmp_path / "pin-link")
+    with pytest.raises(up.UpstreamError, match="symbolic link"):
+        up.sha256_file(tmp_path / "pin-link")
+
+
+def test_journal_and_pin_writer_refuse_non_regular_files(world, tmp_path):
+    c = world["c"]
+    os.mkfifo(c / "fifo")
+    with pytest.raises(up.UpstreamError, match="not a regular file"):   # never opened for blocking I/O
+        upd.Txn(str(c)).write("fifo", b"x")
+    outside = tmp_path / "outside.json"
+    outside.write_text("keep\n")
+    os.symlink(outside, c / ".upstream.json")
+    good = {"repo": "o/r", "tag": "v1.2.3", "commit": "a" * 40, "manifest_sha256": "b" * 64, "kind": "harness",
+            "mechanism": "vendor", "paths": ["x"], "exceptions": []}
+    with pytest.raises(OSError):                                    # O_NOFOLLOW: not written through the link
+        up.write_pin(str(c), good)
+    with pytest.raises(up.UpstreamError, match="symbolic link"):
+        up.load_pin(str(c))
+    assert outside.read_text() == "keep\n"
+    hard = tmp_path / "hard.txt"                                   # a hard link to an outside file: replaced,
+    hard.write_text("outside\n")                                   # never written through
+    os.link(hard, c / "h.txt")
+    txn = upd.Txn(str(c))
+    txn.write("h.txt", b"new\n")
+    assert hard.read_text() == "outside\n" and (c / "h.txt").read_text() == "new\n"
+    txn.rollback()
+    assert hard.read_text() == "outside\n" and (c / "h.txt").read_text() == "outside\n"
+
+
+def test_copier_answers_file_that_is_a_link_is_refused(tmp_path, monkeypatch):
+    pytest.importorskip("copier")
+    u = tmp_path / "tpl"
+    u.mkdir()
+    git(u, "init", "-q")
+    write(u, "copier.yml", "_subdirectory: t\nname:\n  type: str\n  default: Hub\n")
+    write(u, "t/{{ _copier_conf.answers_file }}.jinja", "{{ _copier_answers|to_nice_yaml -}}\n")
+    write(u, "t/AGENTS.md.jinja", "talk to {{ name }}\n")
+    release(u, "v0.1.0", {})
+    c = tmp_path / "product"
+    sh(tmp_path, sys.executable, "-m", "copier", "copy", "--vcs-ref", "v0.1.0", "--defaults", "--quiet",
+       "-a", ".copier-answers.pah.yml", str(u), str(c))
+    git(c, "init", "-q")
+    install_kit_tools(c)
+    outside = tmp_path / "answers.yml"
+    shutil.move(c / ".copier-answers.pah.yml", outside)
+    os.symlink(outside, c / ".copier-answers.pah.yml")
+    git(c, "add", "-A"); git(c, "commit", "-qm", "product")
+    monkeypatch.setenv("UPSTREAM_URL", str(u))
+    before = _state(c)
+    r = update(c, "v0.1.0", "--init", "copier")
+    assert r.returncode == 2 and "symbolic link" in r.stderr and _state(c) == before
 
 
 def test_workflow_templates_are_secret_safe():
