@@ -47,7 +47,7 @@ This file is generic. Record counts and the values specific to one owner's store
 | `review_by` | `string \| null` | `YYYY-MM-DD` by which it should be re-checked; `null` only with `review_never_reason` (facts that do not change). The stale report lists records past it. |
 | `review_never_reason` | `string` | Why a `review_by: null` record never needs re-checking. |
 | `gap` | `object` | `{"missing", "who", "where"}`, each a non-empty string (rule 9). Required when `confidence` is `inferred`. |
-| `memory_class` | `string` | `episodic`, `semantic` or `rule`. See Memory class. Absent = the default `tools/classify.py` gives at read time. |
+| `memory_class` | `string` | `episodic`, `semantic` or `rule`. See Memory class. Absent = the default `tools/classify.py` gives at read time. Stable name since v0.3.0; will not be renamed. |
 
 All fields from `valid_from` down are additive (v0.3.0): a record without them is valid exactly as before, and older readers ignore them.
 
@@ -96,6 +96,8 @@ supersession logic. Use `kind`, not `memory_type`, for these decisions.
 - The graph's edges already carry the same idea as `since` / `until`; the forms are the same.
 
 ## Memory class (`memory_class`)
+
+**Stable since v0.3.0; will not be renamed.** `memory_class` is the permanent name of this field. Readers, writers and tools can depend on it; later releases keep the name and the three values below, and any new value would be added, never swapped in for one of these.
 
 What kind of memory a record is, so retrieval and freshness treat each kind differently. It is separate from `kind` (authority and truncation rules) and `memory_type` (the source store); neither of those changes.
 

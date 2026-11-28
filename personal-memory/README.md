@@ -5,7 +5,7 @@ A private, plain-files library about one person (you) that any AI assistant can 
 ## Set up (5 minutes)
 
 ```bash
-copier copy --vcs-ref v0.3.2 -d kind=personal-memory gh:warpz0ne/personal-agent-harness my-memory
+copier copy --vcs-ref v0.3.3 -d kind=personal-memory gh:warpz0ne/personal-agent-harness my-memory
 cd my-memory && git init -b main
 python3 -m unittest discover -s framework/tests     # all green on the example data
 python3 framework/tools/graphlib.py check
@@ -16,7 +16,7 @@ Create the GitHub repo as **private**, push, and point your assistant at `AGENTS
 
 - **Profile:** how you like to be addressed and briefed, standing always/never preferences, work in general terms (`data/PROFILE.md`).
 - **Processes and rules:** how you want assistants to act, in your own words, dated (`data/PROCESSES.md`, `data/OWNER.md`).
-- **Facts:** one durable statement per record with its source and date (`data/FACTS.jsonl`, schema in `framework/SCHEMA.md`).
+- **Facts:** one durable statement per record with its source and date (`data/FACTS.jsonl`, schema in `framework/SCHEMA.md`). The optional `memory_class` field (`episodic`, `semantic` or `rule`) is stable since v0.3.0 and will not be renamed.
 - **People and places:** entities and typed links (`data/graph/`); household in `data/FAMILY.md`.
 - **Deadlines and decisions:** dated obligations (`data/DEADLINES.jsonl`), choices and why (`data/decisions/JOURNAL.jsonl`).
 - **Where documents live:** an index of documents, never the documents (`data/DOCUMENT_INDEX.jsonl`).
