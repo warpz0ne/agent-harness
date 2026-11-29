@@ -3,7 +3,7 @@
     "harness": {
       "files": {
         "AGENTS.base.md": "b889956ed831b268217183f6286028f89f1073c9f18bef7a0a109d95d8563cc5",
-        "README.md": "c0a0adeb29376e331028e2ce94faa15c5398a932fb2d42cafae3615bfa6ecf5b",
+        "README.md": "1fd4a708dc701414d7ba20bd7bd7ee72f447651a5cc00e59ff191613114f2a81",
         "adapters/claude-code.md": "1307afac546cfd8592bace50610827c7801aa0eb966cecd29dcb1b0804145bff",
         "adapters/codex.md": "6b081ed03a47f1b0437cfe94e71ec6e010bf77d801b5e4e410d95e8e479e377a",
         "adapters/gemini-cli.md": "d6ddbe69e2e51e2111184b23101627d26f2486160b01b83c8c283837cbea85ed",
@@ -12,6 +12,7 @@
         "docs/lifecycle.md": "f3adc74ab644f02faa11f8aee889cb1a8f558c5a86f59e66f1477a37e6f9290c",
         "docs/orchestrator-lease.md": "762a6416836b2421ccde9bdab227e324a9e5d6a037c70219e077b9eb9172162e",
         "docs/trust-and-safety.md": "bc72e2c10b365cafe3e01638cddcfb7bfeafa2a196574758cd27e9d790deb384",
+        "docs/wind-down-definition-of-done.md": "d64c9e2fa2279c1527ee1b94927757dfa4437c22268b5257b8f230e8e094ea12",
         "examples/routing.example.yaml": "a0c8aef613083bb054a368e5935ec2baf2f138f447099a792afe3f2d11965521",
         "tests/test_tools.py": "c3c1b0a356ac718b763a1218bd13d1ce7e43516d1f8bf6d09db896f7b5268b52",
         "tools/ledger-guard/README.md": "2c84c32ccdf3d1e5174a7b9dae713d738eee1370c882dc5ce0e1d3226dd5bdfa",

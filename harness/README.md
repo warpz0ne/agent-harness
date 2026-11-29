@@ -14,6 +14,7 @@ Written rules, not a program, for running AI coding agents like a small discipli
 | [docs/orchestrator-lease.md](docs/orchestrator-lease.md) | Who holds the orchestrator lease, and the handoff runbook |
 | [docs/trust-and-safety.md](docs/trust-and-safety.md) | Trust boundaries, secrets, prompt injection, kill switches |
 | [docs/cost.md](docs/cost.md) | Budget caps and how to keep token and CI spend down |
+| [docs/wind-down-definition-of-done.md](docs/wind-down-definition-of-done.md) | Definition of Done for a handoff or project wind-down: nine items, each with how to verify |
 | [adapters/](adapters/) | How to load the rules in Claude Code, Codex, Gemini CLI or any AGENTS.md agent |
 | [examples/routing.example.yaml](examples/routing.example.yaml) | Which vendor does which job |
 | [tools/runstatus](tools/runstatus), [tools/ledger-guard](tools/ledger-guard) | Small stdlib helpers: per-PR status in plain words; approvals-ledger integrity check |
