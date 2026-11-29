@@ -1967,3 +1967,12 @@ def test_review_order_unknown_value_is_refused(monkeypatch):
     with pytest.raises(SystemExit) as e:
         m.main()
     assert "REVIEW_ORDER" in str(e.value)
+
+
+def test_invalid_never_send_entry_fails_closed():
+    import subprocess, sys, os
+    script = pathlib.Path(__file__).resolve().parents[1] / ".github/scripts/independent_review.py"
+    env = dict(os.environ, GITHUB_REPOSITORY="example-org/repo-a", PR_NUMBER="1", GITHUB_TOKEN="x",
+               REVIEW_NEVER_SEND_GLOBS="data/\n../secret/")
+    p = subprocess.run([sys.executable, "-I", str(script)], env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode != 0 and "bad REVIEW_NEVER_SEND_GLOBS" in p.stderr, p.stderr

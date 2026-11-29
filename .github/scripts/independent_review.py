@@ -1182,6 +1182,10 @@ def plan(prev, hashes, force_full=False, max_incremental=None):
 def main():
     if not (REPO and PR and GH):
         sys.exit("GITHUB_REPOSITORY, PR_NUMBER and GITHUB_TOKEN are required")
+    bad = [x for x in NEVER_SEND_GLOBS if not privacy_prefix_allowed(x)]
+    if bad:  # fail closed: a caller must never believe a path is protected when its entry was dropped
+        sys.exit("bad REVIEW_NEVER_SEND_GLOBS entries (each a plain relative folder ending in '/', not .github/, "
+                 "workflows or migrations): " + ", ".join(repr(x) for x in bad))
     builder = builder_vendor(os.environ.get("REVIEW_BUILDER_VENDOR"))
     if builder is None:
         sys.exit("bad REVIEW_BUILDER_VENDOR (allowed: " + ", ".join(sorted(BUILDERS)) + ")")
