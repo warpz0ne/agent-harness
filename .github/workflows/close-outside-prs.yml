@@ -6,7 +6,8 @@ permissions:
   pull-requests: write
 jobs:
   close:
-    if: ${{ !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
+    # The owner's own release bot (GitHub App warpz0ne-harness-bot) is exempt: it opens the release PRs (owner, 2026-11-28).
+    if: ${{ !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) && !(github.event.pull_request.user.login == 'warpz0ne-harness-bot[bot]' && github.event.pull_request.user.type == 'Bot') }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
