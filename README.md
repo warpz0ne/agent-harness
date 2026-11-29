@@ -67,6 +67,7 @@ Per-installation settings live in the consuming repo or your home directory, nev
 
 - `routing.yaml`: your live routing rules, copied from the example (or the path in `$HARNESS_ROUTING` or the harness config's `routing` key).
 - `~/.harness/config.json` (or the file in `$HARNESS_CONFIG`): local defaults for the tools, as a JSON object. Keys: `runs_dir`, `ledger`, `tz`, `tz_label` (runstatus), `ledger_guard_state` (ledger-guard; `ledger` is shared), `routing`. An environment variable named in a tool's README overrides its key.
+- Your `routing.yaml` needs only your overrides: `tools/routing` layers it on the kit defaults in `examples/routing.example.yaml` and supports expiring or until-revoked temporary overrides ([tools/routing](tools/routing/README.md)).
 - Project-specific rules go in the project's `AGENTS.md`.
 
 ## Sibling repos

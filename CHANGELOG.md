@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `tools/routing`: layered routing rules (kit defaults + local overrides + temporary overrides with an expiry date or until revoked), with a vendor rule check.
+
 ## v0.4.0
 **BREAKING: the kit is split into three public repos, consumed by reference with no overlays.**
 

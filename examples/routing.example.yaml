@@ -1,6 +1,7 @@
-# Which vendor does which job. Copy to your project as routing.yaml and edit.
-# Live rules live in routing.yaml (or the path in $HARNESS_ROUTING or the harness config's "routing" key); tools
-# that read routing rules resolve the path in that order. Keep your live file in your own repo, never inside .kit/.
+# Kit defaults for which vendor does which job. Your local routing.yaml may hold ONLY your overrides:
+# tools/routing layers it on top of this file (mappings merge deeply, lists and scalars are replaced, null deletes a key).
+# The local file is resolved from --rules, $HARNESS_ROUTING, the harness config's "routing" key, then ./routing.yaml.
+# Keep your live file in your own repo, never inside .kit/.
 # Rule enforced by the harness: reviewer and tester vendors differ from the builder's.
 lanes:
   builder:  { vendor: anthropic, tool: claude-code }
@@ -13,3 +14,11 @@ budget:
   monthly_usd: 100
   daily_pace_usd: 5
   on_cap: stop_and_report
+# Temporary overrides (local file only; expires is a date, or null for "until revoked"; delete the entry to revert):
+# temporary_overrides:
+#   - id: example-heavy-builder
+#     reason: "release week needs a stronger builder"
+#     decided: "decisions/2026-01-01.md#1"
+#     since: 2026-01-01
+#     expires: 2026-01-15
+#     set: { lanes: { builder: { effort: high } } }

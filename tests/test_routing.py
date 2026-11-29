@@ -1,0 +1,167 @@
+"""Tests for tools/routing (stdlib only; JSON fixtures, one YAML test skipped without PyYAML)."""
+import json, os, subprocess, sys, tempfile, unittest
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, "..", "tools", "routing", "routing.py")
+ENV_KEYS = ("HARNESS_ROUTING", "HARNESS_CONFIG", "HARNESS_TZ")
+
+def run(*args, env=None, cwd=None):
+    base = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
+    return subprocess.run([sys.executable, TOOL, *args], capture_output=True, text=True, env={**base, **(env or {})}, cwd=cwd)
+
+def entry(**kw):
+    e = {"id": "example-heavy-builder", "reason": "synthetic", "decided": "decisions/2026-01-01.md#1",
+         "since": "2026-01-01", "expires": "2026-01-15", "set": {"lanes": {"builder": {"effort": "high"}}}}
+    e.update(kw)
+    return e
+
+class Routing(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory(); self.d = self._t.name; self.addCleanup(self._t.cleanup)
+        self.nocfg = {"HARNESS_CONFIG": os.path.join(self.d, "none.json")}
+
+    def write(self, name, data):
+        p = os.path.join(self.d, name)
+        with open(p, "w") as f: json.dump(data, f)
+        return p
+
+    def show(self, local, *extra, today="2026-01-05", env=None):
+        p = self.write("local.json", local)
+        r = run("--rules", p, "--today", today, "show", "--json", *extra, env={**self.nocfg, **(env or {})})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_defaults_only(self):
+        r = run("--today", "2026-01-05", "show", "--json", env=self.nocfg, cwd=self.d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["lanes"]["builder"]["vendor"], "anthropic"); self.assertEqual(out["active_overrides"], [])
+        c = run("check", env=self.nocfg, cwd=self.d)
+        self.assertEqual(c.returncode, 0); self.assertIn("0 active", c.stdout)
+
+    def test_local_merge_replaces_lists_and_scalars(self):
+        out = self.show({"lanes": {"reviewer": {"effort": "low"}}, "budget": {"monthly_usd": 5}, "tags": ["a"]})
+        self.assertEqual(out["lanes"]["reviewer"], {"vendor": "openai", "tool": "api", "effort": "low"})
+        self.assertEqual(out["budget"], {"monthly_usd": 5, "daily_pace_usd": 5, "on_cap": "stop_and_report"})
+        d = self.write("defaults.json", {"lanes": {"builder": {"vendor": "a"}, "reviewer": {"vendor": "b"}, "tester": {"vendor": "c"}}, "tags": ["x", "y"]})
+        r = run("--defaults", d, "--rules", self.write("l.json", {"tags": ["z"]}), "show", "--json", env=self.nocfg)
+        self.assertEqual(json.loads(r.stdout)["tags"], ["z"])
+
+    def test_null_deletes(self):
+        out = self.show({"budget": {"daily_pace_usd": None}, "overrides": None})
+        self.assertNotIn("daily_pace_usd", out["budget"]); self.assertNotIn("overrides", out)
+
+    def test_resolution_order(self):
+        def lane_effort(**kw):
+            r = run(*kw.get("args", []), "show", "--json", env=kw.get("env"), cwd=self.d)
+            self.assertEqual(r.returncode, 0, r.stderr); return json.loads(r.stdout)["lanes"]["reviewer"]["effort"]
+        mk = lambda n, e: self.write(n, {"lanes": {"reviewer": {"effort": e}}})
+        cli, env, cfgp = mk("cli.json", "cli"), mk("env.json", "env"), mk("cfgrule.json", "config")
+        cfg = self.write("config.json", {"routing": cfgp})
+        with open(os.path.join(self.d, "routing.yaml"), "w") as f: json.dump({"lanes": {"reviewer": {"effort": "cwd"}}}, f)
+        e = {"HARNESS_CONFIG": cfg, "HARNESS_ROUTING": env}
+        self.assertEqual(lane_effort(args=["--rules", cli], env=e), "cli")
+        self.assertEqual(lane_effort(env=e), "env")
+        self.assertEqual(lane_effort(env={"HARNESS_CONFIG": cfg}), "config")
+        self.assertEqual(lane_effort(env=self.nocfg), "cwd")
+
+    def test_malformed_config_ignored_with_one_line(self):
+        bad = os.path.join(self.d, "bad.json")
+        with open(bad, "w") as f: f.write("{nope")
+        r = run("check", env={"HARNESS_CONFIG": bad}, cwd=self.d)
+        self.assertEqual(r.returncode, 0); self.assertEqual(len(r.stderr.strip().splitlines()), 1)
+
+    def test_temporary_override_states(self):
+        ovs = [entry(id="active-one"),
+               entry(id="expired-one", since="2025-01-01", expires="2025-02-01", set={"budget": {"monthly_usd": 1}}),
+               entry(id="future-one", since="2026-03-01", expires="2026-04-01", set={"budget": {"monthly_usd": 2}}),
+               entry(id="open-ended", since="2026-01-02", expires=None, set={"budget": {"daily_pace_usd": 9}})]
+        out = self.show({"temporary_overrides": ovs})
+        self.assertEqual(out["active_overrides"], ["active-one", "open-ended"])
+        self.assertEqual(out["lanes"]["builder"]["effort"], "high"); self.assertEqual(out["budget"]["monthly_usd"], 100)
+        self.assertEqual(out["budget"]["daily_pace_usd"], 9); self.assertNotIn("temporary_overrides", out)
+        far = self.show({"temporary_overrides": ovs}, today="2030-01-01")           # null never expires
+        self.assertEqual(far["active_overrides"], ["open-ended"])
+        edge = self.show({"temporary_overrides": ovs}, today="2026-01-15")          # expires is exclusive
+        self.assertEqual(edge["active_overrides"], ["open-ended"])
+        self.assertEqual(self.show({"temporary_overrides": ovs}, today="2026-01-01")["active_overrides"], ["active-one"])
+
+    def test_overrides_listing(self):
+        ovs = [entry(id="a-one"), entry(id="b-open", expires=None), entry(id="c-future", since="2026-06-01", expires="2026-07-01")]
+        r = run("--rules", self.write("l.json", {"temporary_overrides": ovs}), "--today", "2026-01-05", "overrides", env=self.nocfg)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.strip().splitlines()
+        self.assertIn("a-one\tactive\tsince 2026-01-01\texpires 2026-01-15", lines[0])
+        self.assertIn("b-open\tactive", lines[1]); self.assertIn("until revoked", lines[1])
+        self.assertIn("c-future\tfuture", lines[2]); self.assertIn("decisions/2026-01-01.md#1", lines[2])
+        r = run("--rules", self.write("l.json", {"temporary_overrides": ovs}), "--today", "2026-02-01", "overrides", env=self.nocfg)
+        self.assertIn("a-one\texpired", r.stdout)
+
+    def test_invalid_entries_name_id_and_field_only(self):
+        secret = "do-not-echo-9f3a"
+        cases = [("since", entry(since="01/01/2026", reason=secret)), ("expires", {k: v for k, v in entry(reason=secret).items() if k != "expires"}),
+                 ("expires", entry(expires="2025-12-01", reason=secret)), ("decided", entry(decided="", reason=secret)),
+                 ("set", entry(set=secret)), ("reason", entry(reason=7)), ("id", entry(id="Bad_ID " + secret))]
+        for field, e in cases:
+            r = run("--rules", self.write("l.json", {"temporary_overrides": [e]}), "check", env=self.nocfg)
+            self.assertEqual(r.returncode, 1, field); self.assertIn("'%s'" % field, r.stderr); self.assertNotIn(secret, r.stderr)
+            if field != "id": self.assertIn("example-heavy-builder", r.stderr)
+        r = run("--rules", self.write("l.json", {"temporary_overrides": [entry(), entry()]}), "check", env=self.nocfg)
+        self.assertEqual(r.returncode, 1); self.assertIn("duplicate", r.stderr)
+
+    def test_vendor_rule_base_and_override(self):
+        r = run("--rules", self.write("l.json", {"lanes": {"tester": {"vendor": "anthropic"}}}), "check", env=self.nocfg)
+        self.assertEqual(r.returncode, 1); self.assertIn("base", r.stderr); self.assertIn("tester", r.stderr)
+        r = run("--rules", self.write("l.json", {"overrides": {"my_task": {"reviewer": {"vendor": "anthropic"}}}}), "check", env=self.nocfg)
+        self.assertEqual(r.returncode, 1); self.assertIn("my_task", r.stderr); self.assertIn("reviewer", r.stderr)
+        bad = entry(set={"lanes": {"reviewer": {"vendor": "anthropic"}}})                # a temporary override can violate too
+        r = run("--rules", self.write("l.json", {"temporary_overrides": [bad]}), "--today", "2026-01-05", "check", env=self.nocfg)
+        self.assertEqual(r.returncode, 1)
+        r = run("--rules", self.write("l.json", {"temporary_overrides": [bad]}), "--today", "2027-01-05", "check", env=self.nocfg)
+        self.assertEqual(r.returncode, 0)                                                 # expired: ignored
+        r = run("--rules", self.write("l.json", {"lanes": {"pre_review": {"vendor": "anthropic"}}}), "check", env=self.nocfg)
+        self.assertEqual(r.returncode, 0, r.stderr)                                       # extra roles unchecked
+
+    def test_show_task(self):
+        out = self.show({}, "--task", "ui_visual")
+        self.assertEqual(out["lanes"]["tester"]["vendor"], "openai"); self.assertEqual(out["lanes"]["builder"]["vendor"], "anthropic")
+        self.assertNotIn("budget", out)
+        out = self.show({}, "--task", "bugfix")                       # no override for this kind: the base lanes
+        self.assertEqual(out["lanes"]["tester"]["vendor"], "google")
+
+    def test_tz_and_today(self):
+        l = self.write("l.json", {"temporary_overrides": [entry(expires=None, since="2026-01-01")]})
+        self.assertEqual(run("--rules", l, "--today", "2026-01-01", "check", env=self.nocfg).stdout.count("1 active"), 1)
+        self.assertIn("0 active", run("--rules", l, "--today", "2025-12-31", "check", env=self.nocfg).stdout)
+        self.assertEqual(run("--rules", l, "--today", "bad", "check", env=self.nocfg).returncode, 1)
+        r = run("--rules", l, "check", env={**self.nocfg, "HARNESS_TZ": "Asia/Tokyo"}); self.assertEqual(r.returncode, 0, r.stderr)
+        r = run("--rules", l, "check", env={**self.nocfg, "HARNESS_TZ": "Not/AZone"}); self.assertEqual(r.returncode, 1)
+        cfg = self.write("tzcfg.json", {"tz": "Not/AZone"})
+        self.assertEqual(run("--rules", l, "check", env={"HARNESS_CONFIG": cfg}).returncode, 1)   # config tz is honoured
+        self.assertEqual(run("--rules", l, "check", env={"HARNESS_CONFIG": cfg, "HARNESS_TZ": "UTC"}).returncode, 0)
+
+    def test_usage_and_size_limit(self):
+        self.assertEqual(run("bogus").returncode, 2); self.assertEqual(run().returncode, 2)
+        big = os.path.join(self.d, "big.json")
+        with open(big, "w") as f: f.write(" " * (256 * 1024 + 1))
+        r = run("--rules", big, "check", env=self.nocfg); self.assertEqual(r.returncode, 1); self.assertIn("larger", r.stderr)
+
+    def test_yaml_input(self):
+        try: import yaml  # noqa: F401
+        except ImportError: self.skipTest("PyYAML not installed")
+        p = os.path.join(self.d, "local.yaml")
+        with open(p, "w") as f:
+            f.write("lanes:\n  reviewer: { effort: low }\ntemporary_overrides:\n  - id: yaml-one\n    reason: synthetic\n"
+                    "    decided: 'decisions/2026-01-01.md#1'\n    since: 2026-01-01\n    expires: null\n    set: { budget: { monthly_usd: 3 } }\n")
+        r = run("--rules", p, "--today", "2026-01-05", "show", "--json", env=self.nocfg)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout); self.assertEqual(out["budget"]["monthly_usd"], 3); self.assertEqual(out["active_overrides"], ["yaml-one"])
+
+    def test_yaml_without_pyyaml_is_a_clear_error(self):
+        try: import yaml  # noqa: F401
+        except ImportError: pass
+        else: self.skipTest("PyYAML installed")
+        p = os.path.join(self.d, "local.yaml")
+        with open(p, "w") as f: f.write("lanes:\n  reviewer: { effort: low }\n")
+        r = run("--rules", p, "check", env=self.nocfg); self.assertEqual(r.returncode, 1); self.assertIn("PyYAML", r.stderr)
+
+if __name__ == "__main__": unittest.main()
