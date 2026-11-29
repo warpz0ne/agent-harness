@@ -1,4 +1,4 @@
-"""Tests for tools/routing (stdlib only; JSON fixtures, one YAML test skipped without PyYAML)."""
+"""Tests for tools/routing. Python 3.9+; PyYAML is needed to read YAML files (the kit defaults are YAML); JSON files need nothing extra."""
 import json, os, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "tools", "routing", "routing.py")
@@ -7,6 +7,8 @@ ENV_KEYS = ("HARNESS_ROUTING", "HARNESS_CONFIG", "HARNESS_TZ")
 def run(*args, env=None, cwd=None):
     base = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
     return subprocess.run([sys.executable, TOOL, *args], capture_output=True, text=True, env={**base, **(env or {})}, cwd=cwd)
+
+LANES = {"lanes": {"builder": {"vendor": "a"}, "reviewer": {"vendor": "b"}, "tester": {"vendor": "c"}}}
 
 def entry(**kw):
     e = {"id": "example-heavy-builder", "reason": "synthetic", "decided": "decisions/2026-01-01.md#1",
@@ -157,11 +159,48 @@ class Routing(unittest.TestCase):
         out = json.loads(r.stdout); self.assertEqual(out["budget"]["monthly_usd"], 3); self.assertEqual(out["active_overrides"], ["yaml-one"])
 
     def test_yaml_without_pyyaml_is_a_clear_error(self):
-        try: import yaml  # noqa: F401
-        except ImportError: pass
-        else: self.skipTest("PyYAML installed")
+        stub = os.path.join(self.d, "stub"); os.mkdir(stub)
+        with open(os.path.join(stub, "yaml.py"), "w") as f: f.write('raise ImportError("blocked")\n')
+        env = {**self.nocfg, "PYTHONPATH": stub}
+        defaults = self.write("defaults.json", LANES)
         p = os.path.join(self.d, "local.yaml")
         with open(p, "w") as f: f.write("lanes:\n  reviewer: { effort: low }\n")
-        r = run("--rules", p, "check", env=self.nocfg); self.assertEqual(r.returncode, 1); self.assertIn("PyYAML", r.stderr)
+        r = run("--defaults", defaults, "--rules", p, "check", env=env)
+        self.assertEqual(r.returncode, 1); self.assertIn("PyYAML", r.stderr); self.assertIn("local.yaml", r.stderr)
+        r = run("--defaults", defaults, "--rules", self.write("l.json", {"lanes": {"reviewer": {"effort": "low"}}}), "check", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_not_regular_file_and_oversize(self):
+        if not hasattr(os, "mkfifo"): self.skipTest("no mkfifo")
+        fifo = os.path.join(self.d, "pipe.json"); os.mkfifo(fifo)
+        r = subprocess.run([sys.executable, TOOL, "--rules", fifo, "check"], capture_output=True, text=True, timeout=20,
+                           env={**os.environ, **self.nocfg})
+        self.assertEqual(r.returncode, 1); self.assertIn("pipe.json is not a regular file", r.stderr)
+        big = os.path.join(self.d, "big2.json")
+        with open(big, "w") as f: f.write(" " * (256 * 1024 + 1))
+        link = os.path.join(self.d, "link.json"); os.symlink(big, link)
+        r = run("--rules", link, "check", env=self.nocfg); self.assertEqual(r.returncode, 1); self.assertIn("larger", r.stderr)
+        r = run("check", env={"HARNESS_CONFIG": fifo}, cwd=self.d)                   # a FIFO config is malformed: ignored
+        self.assertEqual(r.returncode, 0); self.assertEqual(len(r.stderr.strip().splitlines()), 1)
+
+    def test_overrides_must_be_mappings(self):
+        for bad, msg in (({"overrides": []}, "overrides must be a mapping"), ({"overrides": {"k": "x"}}, "overrides k must be a mapping")):
+            r = run("--rules", self.write("l.json", bad), "check", env=self.nocfg)
+            self.assertEqual(r.returncode, 1); self.assertIn(msg, r.stderr)
+
+    def test_vendor_compare_is_normalised(self):
+        r = run("--rules", self.write("l.json", {"lanes": {"reviewer": {"vendor": "Anthropic "}}}), "check", env=self.nocfg)
+        self.assertEqual(r.returncode, 1); self.assertIn("reviewer", r.stderr)
+
+    def test_show_task_without_override_warns(self):
+        p = self.write("l.json", {})
+        r = run("--rules", p, "show", "--task", "bugfix", env=self.nocfg)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stderr.strip(), "routing: no override for task kind bugfix; showing the base lanes")
+        self.assertIn("lanes", r.stdout)
+
+    def test_id_must_start_with_alnum(self):
+        r = run("--rules", self.write("l.json", {"temporary_overrides": [entry(id="-a")]}), "check", env=self.nocfg)
+        self.assertEqual(r.returncode, 1); self.assertIn("'id'", r.stderr)
 
 if __name__ == "__main__": unittest.main()

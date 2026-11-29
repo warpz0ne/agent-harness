@@ -1,33 +1,41 @@
 #!/usr/bin/env python3
-"""routing: kit default routing rules + a local override file + temporary overrides. Stdlib (PyYAML optional)."""
-import argparse, copy, datetime as dt, json, os, re, sys
+"""routing: kit default routing rules + a local override file + temporary overrides. Python 3.9+; PyYAML is needed to read YAML files (the kit defaults are YAML); JSON files need nothing extra."""
+import argparse, copy, datetime as dt, json, os, re, stat, sys
 
 MAX_BYTES = 256 * 1024
-ID_RE = re.compile(r"[a-z0-9-]{1,40}")
+ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DEFAULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "examples", "routing.example.yaml")
 ROLES = ("reviewer", "tester")
 
 class E(Exception): pass
 
+def read_text(path, name):
+    """Read a regular file of at most MAX_BYTES as UTF-8 text (never blocks on a FIFO)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode): raise E("%s is not a regular file" % name)
+            raw = f.read(MAX_BYTES + 1)
+    except OSError as e: raise E("cannot read %s: %s" % (name, e.strerror))
+    if len(raw) > MAX_BYTES: raise E("%s is larger than %d KiB" % (name, MAX_BYTES // 1024))
+    try: return raw.decode("utf-8")
+    except UnicodeDecodeError: raise E("%s is not UTF-8 text" % name)
+
 def config():
     """The harness config as a dict ({} when absent). A malformed file is ignored with one stderr line."""
     path = os.environ.get("HARNESS_CONFIG") or os.path.expanduser("~/.harness/config.json")
     try:
-        with open(path) as f: c = json.load(f)
+        c = json.loads(read_text(path, os.path.basename(path)))
         if not isinstance(c, dict): raise ValueError
         return c
-    except FileNotFoundError: return {}
-    except (OSError, ValueError):
+    except (E, ValueError):
+        if not os.path.lexists(path): return {}
         print("routing: harness config ignored (not a readable JSON object)", file=sys.stderr); return {}
 
 def load(path):
     name = os.path.basename(path)
-    try:
-        if os.path.getsize(path) > MAX_BYTES: raise E("%s is larger than %d KiB" % (name, MAX_BYTES // 1024))
-        with open(path, encoding="utf-8") as f: text = f.read()
-    except OSError as e: raise E("cannot read %s: %s" % (name, e.strerror))
-    except UnicodeDecodeError: raise E("%s is not UTF-8 text" % name)
+    text = read_text(path, name)
     try: data = json.loads(text)
     except ValueError:
         try: import yaml
@@ -93,22 +101,26 @@ def get_today(arg, cfg):
         if d is None: raise E("--today must be YYYY-MM-DD")
         return d
     tz = os.environ.get("HARNESS_TZ") or (cfg.get("tz") if isinstance(cfg.get("tz"), str) else "") or "UTC"
+    if tz == "UTC": return dt.datetime.now(dt.timezone.utc).date()
     try:
         from zoneinfo import ZoneInfo
         return dt.datetime.now(ZoneInfo(tz)).date()
-    except Exception: raise E("unknown time zone (use an IANA name)")
+    except (ImportError, ValueError, KeyError, OSError): raise E("unknown time zone (use an IANA name)")
 
 def vendor_check(rules):
     base = rules.get("lanes") if isinstance(rules.get("lanes"), dict) else {}
     scopes = [("base", base)]
-    ov = rules.get("overrides")
-    for name, o in (ov.items() if isinstance(ov, dict) else []):
-        scopes.append((str(name), merge(base, o) if isinstance(o, dict) else base))
+    ov = rules.get("overrides", {})
+    if not isinstance(ov, dict): raise E("overrides must be a mapping")
+    for name, o in ov.items():
+        if not isinstance(o, dict): raise E("overrides %s must be a mapping" % name)
+        scopes.append((str(name), merge(base, o)))
     for name, lanes in scopes:
         def vendor(role):
             lane = lanes.get(role)
             v = lane.get("vendor") if isinstance(lane, dict) else None
-            return v if isinstance(v, str) and v else None
+            v = v.strip().lower() if isinstance(v, str) else ""
+            return v or None
         b = vendor("builder")
         for role in ROLES:
             v = vendor(role)
@@ -151,6 +163,7 @@ def main(argv=None):
             if args.task:
                 ov = rules.get("overrides")
                 o = ov.get(args.task) if isinstance(ov, dict) else None   # a kind with no override gets the base lanes
+                if o is None: print("routing: no override for task kind %s; showing the base lanes" % args.task, file=sys.stderr)
                 out = {"lanes": merge(rules.get("lanes") or {}, o if isinstance(o, dict) else {})}
             if args.json: print(json.dumps({**out, "active_overrides": [o["id"] for o in active]}, indent=2, sort_keys=True, default=str))
             else:

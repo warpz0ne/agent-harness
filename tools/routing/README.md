@@ -1,6 +1,6 @@
 # routing
 
-Layered routing rules, so a consuming repo keeps only its own overrides. Stdlib only; PyYAML is used for YAML files if installed, otherwise only JSON input is accepted (JSON is valid YAML).
+Layered routing rules, so a consuming repo keeps only its own overrides. Python 3.9+; PyYAML is needed to read YAML files (the kit defaults are YAML); JSON files need nothing extra.
 
 ```bash
 python3 routing.py check                          # validate; prints one ok line
@@ -16,7 +16,7 @@ Layers, lowest first: the kit defaults (`examples/routing.example.yaml`), your l
 | Local routing file | `HARNESS_ROUTING` | `routing` | `./routing.yaml` if it exists, else defaults only |
 | Time zone (IANA name) | `HARNESS_TZ` | `tz` | `UTC` |
 
-`--rules PATH` beats the environment, which beats the config key, which beats `./routing.yaml`. The harness config is `$HARNESS_CONFIG`, else `~/.harness/config.json` if it exists (a JSON object; a malformed file is ignored with one warning).
+A relative path in the config's `routing` key or in `$HARNESS_ROUTING` is resolved against the current directory. `--rules PATH` beats the environment, which beats the config key, which beats `./routing.yaml`. The harness config is `$HARNESS_CONFIG`, else `~/.harness/config.json` if it exists (a JSON object; a malformed file is ignored with one warning).
 
 ## temporary_overrides
 
@@ -24,11 +24,11 @@ An optional top-level list in the local file. Every key is required.
 
 ```yaml
 temporary_overrides:
-  - id: example-heavy-builder          # [a-z0-9-], up to 40 characters
+  - id: example-heavy-builder          # [a-z0-9-], starts with a letter or digit, up to 40 characters
     reason: "release week needs a stronger builder"
     decided: "decisions/2026-01-01.md#1"   # where the decision is recorded
     since: 2026-01-01                  # ISO date
-    expires: 2026-01-15                # ISO date, or null for "until revoked"
+    expires: 2026-01-15                # ISO date strictly after since, or null for "until revoked"
     set:                               # merged on top of the effective rules
       lanes: { builder: { effort: high } }
 ```
