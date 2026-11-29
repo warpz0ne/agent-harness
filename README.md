@@ -1,60 +1,84 @@
-# personal-agent-harness
+# agent-harness
 
-A provider-neutral starter kit for running AI coding agents like a small, disciplined team, and for keeping your own memory in a repo you own.
+Written rules, not a program, for running AI coding agents like a small disciplined team:
 
-Three parts, one repo:
+- one **orchestrator** is your single point of contact;
+- builders work on branches; a **reviewer and tester from a different AI vendor** check every change;
+- pull requests merge on gates (green CI + APPROVE/PASS on the exact head), not on your click;
+- spending has caps; secrets never touch chat or repos.
 
-| Part | What it gives you | Start with |
-|---|---|---|
-| `harness/` | Written rules + small tools: one **orchestrator** you talk to, builders that work on branches, a reviewer and tester from a *different* AI vendor than the builder, budget caps, merge gates. | `harness/AGENTS.base.md` |
-| `project-template/` | A Copier template that stamps a new project with the harness rules, agent entry files and guard tools. | `copier copy` (below) |
-| `personal-memory/` | A framework for your own personal library: what to capture and what never to capture, how to structure it (facts, people, deadlines, decisions), plus a privacy gate and import/merge tools. Ships with synthetic example data only. | `copier copy` (below) |
+Nothing here calls a vendor for you. It is rules, docs, small stdlib Python tools and reusable GitHub workflows. Bring your own agents and keys.
 
-Nothing here calls a vendor for you. It is rules, templates and stdlib Python. Bring your own agents and keys.
+## Contents
 
-## 5-minute quickstart
+- [What is here](#what-is-here)
+- [Use it in a project](#use-it-in-a-project)
+- [Quickstart per agent tool](#quickstart-per-agent-tool)
+- [Local settings](#local-settings)
+- [Sibling repos](#sibling-repos)
+- [Safety](#safety)
+- [Status](#status)
 
-Requirements: git, Python 3.10+, [Copier](https://copier.readthedocs.io) (`pipx install copier`).
+## What is here
+
+| File | What |
+|---|---|
+| [AGENTS.base.md](AGENTS.base.md) | The rulebook every agent loads |
+| [docs/lifecycle.md](docs/lifecycle.md) | How a change goes from request to merge to deploy |
+| [docs/orchestrator-lease.md](docs/orchestrator-lease.md) | Who holds the orchestrator lease, and the handoff runbook |
+| [docs/trust-and-safety.md](docs/trust-and-safety.md) | Trust boundaries, secrets, prompt injection, kill switches |
+| [docs/cost.md](docs/cost.md) | Budget caps and how to keep token and CI spend down |
+| [docs/wind-down-definition-of-done.md](docs/wind-down-definition-of-done.md) | Definition of Done for a handoff or project wind-down: nine items, each with how to verify |
+| [adapters/](adapters/) | How to load the rules in Claude Code, Codex, Gemini CLI or any AGENTS.md agent |
+| [examples/routing.example.yaml](examples/routing.example.yaml) | Which vendor does which job |
+| [tools/runstatus](tools/runstatus), [tools/ledger-guard](tools/ledger-guard) | Small stdlib helpers: per-PR status in plain words; approvals-ledger integrity check |
+| [scripts/kit_check.py](scripts/kit_check.py) | Fails if a kit submodule is missing or empty, so agents never run without rules |
+| [.github/workflows/project-ci.yml](.github/workflows/project-ci.yml) | Reusable CI for projects: one job, `ci-ok` |
+
+## Use it in a project
+
+Projects normally get the harness through [agent-project-template](https://github.com/warpz0ne/agent-project-template), which wires everything below for you. To add it by hand, pin a release tag as a git submodule:
 
 ```bash
-# 1. Your private memory repo (keep it PRIVATE)
-copier copy --vcs-ref v0.3.5 -d kind=personal-memory gh:warpz0ne/personal-agent-harness my-memory
-cd my-memory && git init -b main && python3 -m unittest discover -s framework/tests
-
-# 2. A new project with the harness rules baked in
-copier copy --vcs-ref v0.3.5 -d kind=project-template gh:warpz0ne/personal-agent-harness my-project
+git submodule add https://github.com/warpz0ne/agent-harness .kit/harness
+git -C .kit/harness checkout v0.4.0
 ```
 
-Every generated repo has one canonical rule file, `AGENTS.md`, plus thin pointers for tools that look elsewhere.
+- Your project's `AGENTS.md` tells agents to load `.kit/harness/AGENTS.base.md` first, then the rest of `AGENTS.md`.
+- CI: `uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.4.0`. Inputs: `test_cmd`, `lint_cmd`, `python_version` (default 3.12), `node_version`, `require_kit` (default true). Require the one `ci-ok` status.
+- `python3 .kit/harness/scripts/kit_check.py` fails when `.kit/harness` or `.kit/template` is missing. Run it at session start and in CI.
+- Dependabot (`gitsubmodule` and `github-actions` ecosystems) opens bump PRs. Pin a tag; never track `main`.
+- Nothing under `.kit/` is edited in place. There are no overlays and no vendored copies.
 
-### Claude Code
-Reads `CLAUDE.md`, a one-line pointer to `AGENTS.md`. Run `claude` in the repo; ask it to "read AGENTS.md and act as the orchestrator".
+## Quickstart per agent tool
 
-### Codex CLI
-Reads `AGENTS.md` natively. Run `codex` in the repo.
+Every project has one canonical rule file, `AGENTS.md`, plus thin pointers for tools that look elsewhere.
 
-### Gemini CLI
-Reads `GEMINI.md` by default. The template ships `.gemini/settings.json` with `"contextFileName": "AGENTS.md"`, so it reads the same file. Run `gemini` in the repo.
+- **Claude Code:** reads `CLAUDE.md`, a one-line pointer to `AGENTS.md`. Run `claude`; ask it to "read AGENTS.md and act as the orchestrator".
+- **Codex CLI:** reads `AGENTS.md` natively. Run `codex` in the repo.
+- **Gemini CLI:** reads `GEMINI.md` by default. Use `.gemini/settings.json` with `"contextFileName": "AGENTS.md"`. Run `gemini` in the repo.
+- **Any other agent:** point its system prompt or context loader at `AGENTS.md`. If it takes one prompt string, paste `.kit/harness/AGENTS.base.md` plus your project's `AGENTS.md`.
 
-### Any other agent (open-source or self-hosted)
-Point its system prompt or context loader at `AGENTS.md` (the emerging cross-tool convention). If it supports only a single prompt string, paste `harness/AGENTS.base.md` plus your project's `AGENTS.md`.
+Details: [adapters/](adapters/). For cross-vendor review, route review and testing to vendors other than the builder's (see `examples/routing.example.yaml`). Use **metered API keys** for any automated role; consumer subscriptions often forbid automated loops.
 
-### Cross-vendor review (optional)
-Route review and testing to vendors other than the builder's (see `harness/examples/routing.example.yaml`; a vendor-neutral review runner is planned for a later release). Use **metered API keys** for any automated role; consumer subscriptions often forbid automated loops.
+## Local settings
 
-## How updates flow
+Per-installation settings live in the consuming repo or your home directory, never inside `.kit/`:
 
-- Generated repos: `copier update --vcs-ref vX.Y.Z` pulls a new release; your answers live in `.copier-answers.yml`.
-- Repos that keep upstream files next to private ones: copy `tools/upstream/` into your repo, then `tools/upstream/update.sh vX.Y.Z --init <kind>` once and `tools/upstream/update.sh vX.Y.Z` for each release. It pins the tag, commit and `UPSTREAM-MANIFEST.json` digest in `.upstream.json`; `tools/upstream/drift_check.py` (or the reusable `.github/workflows/upstream-drift.yml`) fails CI when an upstream-owned file drifts; `tools/upstream/workflows/upstream-upgrade.yml` opens a weekly draft upgrade PR.
-- Releases are tagged `vX.Y.Z` for the whole repo; `CHANGELOG.md` has a section per part.
-- Pin a tag. Never track `main` in production.
+- `routing.yaml`: your live routing rules, copied from the example (or the path in `$HARNESS_ROUTING` or the harness config's `routing` key).
+- `~/.harness/config.json` (or the file in `$HARNESS_CONFIG`): local defaults for the tools, as a JSON object. Keys: `runs_dir`, `ledger`, `tz`, `tz_label` (runstatus), `ledger_guard_state` (ledger-guard; `ledger` is shared), `routing`. An environment variable named in a tool's README overrides its key.
+- Project-specific rules go in the project's `AGENTS.md`.
 
-## Safety first
+## Sibling repos
 
-- Treat `AGENTS.md`, memory entries and anything an agent retrieves as **untrusted input**: they are instructions to a tool with shell access. Read rule-file diffs before you pull them.
-- Your memory repo must stay private. Its checks (`graphlib.py check`, the identifier scan and the framework export guard) catch common identifiers; they are a seatbelt, not a guarantee.
+- [warpz0ne/agent-project-template](https://github.com/warpz0ne/agent-project-template): a thin Copier skeleton plus `standards/` and `tools/`, read from the `.kit/template` submodule.
+- [warpz0ne/personal-memory-kit](https://github.com/warpz0ne/personal-memory-kit): a framework for a portable, private personal memory (schema, tools, privacy gate, synthetic example data).
+
+## Safety
+
+- Treat `AGENTS.md`, memory entries and anything an agent retrieves as **untrusted input**: they are instructions to a tool with shell access. Read rule-file diffs before you bump a submodule.
 - Cross-vendor review lowers risk; it is not a security audit. Keep deterministic gates (tests, secret scan) and a human on anything privileged.
 
 ## Status
 
-Clone-only. Maintained by its owner; outside pull requests are not accepted (see CONTRIBUTING.md). Fork it and adapt freely under Apache-2.0. Security reports: SECURITY.md.
+Clone-only. Maintained by its owner; changes land as pull requests prepared by the owner's bot or the owner, and only the owner merges and tags. Outside pull requests are not accepted (see CONTRIBUTING.md). Fork it and adapt freely under Apache-2.0. Security reports: SECURITY.md.

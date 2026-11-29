@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.4.0
+**BREAKING: the kit is split into three public repos, consumed by reference with no overlays.**
+
+### Changed
+- The project template moved to agent-project-template v1.0.0 (`warpz0ne/agent-project-template`), and the personal memory framework to personal-memory-kit v1.0.0 (`warpz0ne/personal-memory-kit`). Both carry their public history.
+- The harness now lives at the repo root (was `harness/`).
+- The repo is renamed from `personal-agent-harness` to `agent-harness`. Tags and history carry over.
+- The `AGENTS.local.md` / `*.local.md` overlay convention is gone. `AGENTS.base.md` is loaded first, then the project's `AGENTS.md`. Local settings (`routing.yaml`, `$HARNESS_CONFIG`) live in the consuming repo, never inside `.kit/`.
+- `close-outside-prs.yml` exempts the owner's bot.
+
+### Removed
+- Upstream vendoring and drift machinery: `tools/upstream/`, `UPSTREAM-MANIFEST.json`, `upstream-drift.yml`, the root `copier.yml`. Projects pinned to older tags keep working.
+
+### Added
+- Reusable workflow `.github/workflows/project-ci.yml` (one job, `ci-ok`): checks the kit submodules, then runs the caller's lint and test commands.
+- `scripts/kit_check.py`: fails if `.kit/harness` or `.kit/template` is missing or empty, and prints the checked-out versions.
+
+### Migration notes for consumers
+- Add the harness as a submodule: `git submodule add https://github.com/warpz0ne/agent-harness .kit/harness && git -C .kit/harness checkout v0.4.0`. New projects get it through `agent-project-template`.
+- Replace vendored copies, `.upstream.json` and the drift check with the submodule; delete them.
+- Move anything from `AGENTS.local.md` or other `*.local.*` files into your project's `AGENTS.md` or your own config, outside `.kit/`.
+- Point CI at `uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.4.0` and require the single `ci-ok` status.
+- Use the new repo URL (`warpz0ne/agent-harness`); GitHub redirects the old name. Use the two new repos for the template and memory kit.
+
 ## v0.3.5
 Documentation patch. No code, schema, data-layer or workflow behaviour changes (the one workflow edit is the example pin in a comment).
 

@@ -6,7 +6,7 @@
 Scans every file git tracks under ROOT (default: the repo root). Exit 1 with file:line for every hit, 0 when clean.
   - Hidden Unicode: bidirectional controls and zero-width characters (prompt-injection and review-evasion risk).
   - Identifier shapes: email addresses outside example domains and noreply; phone numbers (fictional 555 numbers are allowed).
-  - --terms FILE: one case-insensitive regex per line (# comments allowed). The private publisher passes its own
+  - --terms FILE: one case-insensitive regex per line (# comments allowed). Callers may pass their own
     list; the list itself is never committed to this repository, and its terms are never printed (hits show the
     line number of the term in FILE only).
 """
