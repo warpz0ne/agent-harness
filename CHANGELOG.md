@@ -4,7 +4,13 @@
 
 ### Added
 - `tools/arch-doc`: generic architecture-spec tool (D2 sketch diagrams to sanitised SVG, fact drift checks, internal and public builds, privacy lint). Runs against the consuming repo root (`$ARCH_DOC_ROOT` or the current git top level), so it can be used from a pinned `.kit/harness` checkout; the spec and data stay in the consuming repo.
+- `.github/actions/independent-review` and `.github/scripts/{independent_review,review_shadow}.py`: the cross-vendor PR review action (OpenAI reviews, Gemini tests, optional xAI fallback). The 1Password references are inputs (`op-openai-ref`, `op-gemini-ref`, optional `op-xai-ref`), and the generated-data and never-send path lists come from the caller (`summary-globs`, `never-send-globs`); the shadow trial has no default end date.
+- `tools/independent-review`: the local review runner (`run.sh`), the model-trial scripts and their README. The vault and item names come only from the environment (`REVIEW_OP_VAULT`, `REVIEW_OP_ITEM_*`); there are no defaults.
+- `tools/gh-app-token`: GitHub App private key to 1-hour installation token helper (`print`, `exec`, `check`). `owner` and `repo` come from the config file or flags; there is no default.
 - `tools/routing`: layered routing rules (kit defaults + local overrides + temporary overrides with an expiry date or until revoked), with a vendor rule check.
+
+### Migration notes for callers of the review action
+- The vault references are inputs now (`op-openai-ref`, `op-gemini-ref`, optional `op-xai-ref`), and per-repo path tables are inputs (`summary-globs`, `never-send-globs`; an invalid never-send entry fails the run). `shadow-until` has no default: a caller that runs the shadow must pass its end date.
 
 ## v0.4.0
 **BREAKING: the kit is split into three public repos, consumed by reference with no overlays.**

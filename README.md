@@ -32,6 +32,8 @@ Nothing here calls a vendor for you. It is rules, docs, small stdlib Python tool
 | [adapters/](adapters/) | How to load the rules in Claude Code, Codex, Gemini CLI or any AGENTS.md agent |
 | [examples/routing.example.yaml](examples/routing.example.yaml) | Which vendor does which job |
 | [tools/runstatus](tools/runstatus), [tools/ledger-guard](tools/ledger-guard) | Small stdlib helpers: per-PR status in plain words; approvals-ledger integrity check |
+| [.github/actions/independent-review](.github/actions/independent-review/README.md), [tools/independent-review](tools/independent-review/README.md) | Cross-vendor PR review (OpenAI reviews, Gemini tests) as a composite action, plus a local runner and the model-trial tools; keys and path lists come from the caller |
+| [tools/gh-app-token](tools/gh-app-token/README.md) | GitHub App private key to a 1-hour installation token (`print`, `exec`, `check`) |
 | [scripts/kit_check.py](scripts/kit_check.py) | Fails if a kit submodule is missing or empty, so agents never run without rules |
 | [.github/workflows/project-ci.yml](.github/workflows/project-ci.yml) | Reusable CI for projects: one job, `ci-ok` |
 

@@ -1,0 +1,4 @@
+{
+ "candidate": {"cases": 8, "caught": 3, "controls": 4, "errors": 0, "false_alarms": 2, "models": {"reviewer": "gpt-6.2-sol", "tester": "gemini-4-carbon"}, "usd": 0.7},
+ "current": {"cases": 8, "caught": 5, "controls": 4, "errors": 0, "false_alarms": 0, "models": {"reviewer": "gpt-5.5", "tester": "gemini-3.1-pro-preview"}, "usd": 1.3}
+}

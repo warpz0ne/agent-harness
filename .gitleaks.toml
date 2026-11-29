@@ -5,5 +5,5 @@
 useDefault = true
 
 [allowlist]
-description = "release manifest: generated SHA-256 digests"
-paths = ['''^UPSTREAM-MANIFEST\.json$''']
+description = "release manifest: generated SHA-256 digests; gh-app-token tests (PEM marker templates around keys generated at test time, and a fake ghs_ string for the scrubber)"
+paths = ['''^UPSTREAM-MANIFEST\.json$''', '''^tools/gh-app-token/tests/test_gh_app_token\.py$''']

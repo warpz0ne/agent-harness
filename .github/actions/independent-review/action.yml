@@ -1,0 +1,210 @@
+name: independent-review
+description: >-
+  Cross-vendor PR review in GitHub Actions: OpenAI reviews and Gemini tests (xAI is the optional fallback on a
+  vendor limit), with the trusted .github/scripts/independent_review.py from this action's own ref. Loads the
+  vendor keys from 1Password at run time through a reader service-account token the caller supplies. Never checks
+  out or runs PR code.
+  Exit codes pass through: 0 PASS, 1 FAIL, 3 BLOCKED (vendor quota); any non-zero fails the job.
+  Docs: README.md next to this file.
+inputs:
+  op-service-account-token:
+    description: Token of a 1Password service account that can read the three key items (the caller's secret). Use a read-only account scoped to the review keys.
+    required: true
+  op-openai-ref:
+    description: 1Password secret reference of the OpenAI key, for example op://<vault>/<item>/credential.
+    required: true
+  op-gemini-ref:
+    description: 1Password secret reference of the Gemini key, for example op://<vault>/<item>/credential.
+    required: true
+  op-xai-ref:
+    description: Optional 1Password secret reference of the xAI key. Empty means no xAI fallback and the xAI step is skipped.
+    required: false
+    default: ""
+  github-token:
+    description: Token the script uses to read the PR and post its comment (the caller's GITHUB_TOKEN).
+    required: true
+  gov06-signoff:
+    description: '"1" also posts the GOV-06 Reviewed-by-agent / Tested-by-agent sign-off comments; "0" does not.'
+    required: false
+    default: "0"
+  builder-vendor:
+    description: The authoring agent's company, never used for either role (anthropic, openai, xai, gemini or google).
+    required: false
+    default: anthropic
+  review-order:
+    description: >-
+      Who signs first (REVIEW_ORDER): "openai-first" (default; reviewer OpenAI, tester Gemini) or "gemini-first"
+      (reviewer Gemini, tester OpenAI; on a Gemini limit the reviewer moves to a vendor that keeps the roles at
+      different companies, xAI when available).
+    required: false
+    default: openai-first
+  openai-model:
+    description: Optional REVIEW_OPENAI_MODEL; empty keeps the script's default.
+    required: false
+    default: ""
+  gemini-model:
+    description: Optional REVIEW_GEMINI_MODEL; empty keeps the script's default.
+    required: false
+    default: ""
+  summary-globs:
+    description: >-
+      Newline-separated exact paths or globs of generated data files (.json, .lock or one exact .toml path) that are
+      sent to the models as a one-line summary instead of in full (REVIEW_SUMMARY_GLOBS). '*' never crosses a '/',
+      '**/' matches any number of directories. Code, config, migrations, workflows and .github/ are never summarized.
+      Empty (default) adds nothing beyond the built-in lockfiles.
+    required: false
+    default: ""
+  never-send-globs:
+    description: >-
+      Newline-separated directory prefixes, each ending in '/' (for example data/), whose files are never sent to an
+      outside model (REVIEW_NEVER_SEND_GLOBS). The models get a one-line entry (path, status, size, blob sha) and are
+      told the repository's own privacy gate reviews them. Empty (default) sends nothing less than before.
+    required: false
+    default: ""
+  shadow:
+    description: >-
+      "1" also runs the review-model trial's side-by-side shadow (.github/scripts/review_shadow.py) after the blocking
+      review: the candidate pair reviews the same PR, posts nothing, never changes the result, and leaves a
+      labels-and-numbers record as a review-shadow-* artifact. "0" (default) does not. Needs shadow-until, and stops
+      by itself after that date.
+    required: false
+    default: "0"
+  shadow-openai-model:
+    description: Candidate reviewer model for the shadow (REVIEW_SHADOW_OPENAI_MODEL).
+    required: false
+    default: gpt-6.2-sol
+  shadow-gemini-model:
+    description: Candidate tester model for the shadow (REVIEW_SHADOW_GEMINI_MODEL).
+    required: false
+    default: gemini-4-carbon
+  shadow-until:
+    description: >-
+      Last day (ET, YYYY-MM-DD, inclusive) the shadow runs (REVIEW_SHADOW_UNTIL). Empty (default) means the shadow is
+      off even when shadow is "1".
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    # Fail fast on bad inputs, before any 1Password read.
+    - name: Check inputs
+      shell: bash
+      env:
+        IN_GOV06: ${{ inputs.gov06-signoff }}
+        IN_ORDER: ${{ inputs.review-order }}
+        IN_PR: ${{ github.event.pull_request.number }}
+        IN_TOKEN_SET: ${{ inputs.op-service-account-token != '' }}
+        IN_OPENAI_REF: ${{ inputs.op-openai-ref }}
+        IN_GEMINI_REF: ${{ inputs.op-gemini-ref }}
+      run: |
+        set +x
+        set -euo pipefail
+        case "$IN_GOV06" in (0|1) ;; (*) echo "::error::gov06-signoff must be 0 or 1"; exit 2;; esac
+        case "$IN_ORDER" in (openai-first|gemini-first) ;; (*) echo "::error::review-order must be openai-first or gemini-first"; exit 2;; esac
+        case "$IN_PR" in (''|*[!0-9]*) echo "::error::independent-review runs only on pull_request events"; exit 2;; esac
+        if [ "$IN_TOKEN_SET" != "true" ]; then echo "::error::op-service-account-token is empty"; exit 2; fi
+        if [ -z "$IN_OPENAI_REF" ]; then echo "::error::op-openai-ref is empty"; exit 2; fi
+        if [ -z "$IN_GEMINI_REF" ]; then echo "::error::op-gemini-ref is empty"; exit 2; fi
+
+    # Required keys. export-env is false: the values become this step's (masked) outputs and go only into the
+    # env of the one step that runs the review, never into the job environment.
+    - name: Load the OpenAI and Gemini review keys (1Password)
+      id: keys
+      uses: 1password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+      with:
+        export-env: false
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-service-account-token }}
+        OPENAI_API_KEY: ${{ inputs.op-openai-ref }}
+        GEMINI_API_KEY: ${{ inputs.op-gemini-ref }}
+
+    # xAI is the optional fallback vendor: skipped when no reference is given, and a missing item must not fail the
+    # job, so it is read in its own step with continue-on-error. On a failure the output stays empty and xAI is
+    # simply not available.
+    - name: Load the optional xAI key (1Password)
+      id: xai
+      if: inputs.op-xai-ref != ''
+      continue-on-error: true
+      uses: 1password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+      with:
+        export-env: false
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-service-account-token }}
+        XAI_API_KEY: ${{ inputs.op-xai-ref }}
+
+    # The script is the trusted copy in this action's own checkout (the runner downloads the whole repository at
+    # the action's ref, or, for a caller that uses a local path, the base commit it checked out); never the PR's code.
+    - name: Run the independent review
+      shell: bash
+      env:
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        BOT_LOGIN: github-actions[bot]
+        GOV06_SIGNOFF: ${{ inputs.gov06-signoff }}
+        REVIEW_BUILDER_VENDOR: ${{ inputs.builder-vendor }}
+        REVIEW_ORDER: ${{ inputs.review-order }}
+        REVIEW_SUMMARY_GLOBS: ${{ inputs.summary-globs }}
+        REVIEW_NEVER_SEND_GLOBS: ${{ inputs.never-send-globs }}
+        EVENT_ACTION: ${{ github.event.action }}
+        OPENAI_API_KEY: ${{ steps.keys.outputs.OPENAI_API_KEY }}
+        GEMINI_API_KEY: ${{ steps.keys.outputs.GEMINI_API_KEY }}
+        XAI_API_KEY: ${{ steps.xai.outputs.XAI_API_KEY }}
+        IN_OPENAI_MODEL: ${{ inputs.openai-model }}
+        IN_GEMINI_MODEL: ${{ inputs.gemini-model }}
+      run: |
+        set +x
+        set -euo pipefail
+        # Only a non-empty model input is passed on: an empty variable would replace the script's default.
+        if [ -n "$IN_OPENAI_MODEL" ]; then export REVIEW_OPENAI_MODEL="$IN_OPENAI_MODEL"; fi
+        if [ -n "$IN_GEMINI_MODEL" ]; then export REVIEW_GEMINI_MODEL="$IN_GEMINI_MODEL"; fi
+        unset IN_OPENAI_MODEL IN_GEMINI_MODEL
+        script="$GITHUB_ACTION_PATH/../../scripts/independent_review.py"
+        if [ ! -f "$script" ] || [ -L "$script" ]; then echo "::error::review script not found next to the action"; exit 2; fi
+        if [ -z "$XAI_API_KEY" ]; then echo "independent-review: xAI fallback not available this run"; fi
+        # Pass the script's exit code through unchanged (0 PASS, 1 FAIL, 3 BLOCKED: vendor quota).
+        rc=0; python3 -I "$script" || rc=$?
+        exit "$rc"
+
+    # Review-model trial: the shadow runs after the blocking review whatever its result, and can never change it
+    # (continue-on-error, and the script always exits 0). It posts nothing to the PR.
+    - name: Review-model trial shadow (never blocks)
+      if: always() && inputs.shadow == '1' && steps.keys.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        BOT_LOGIN: github-actions[bot]
+        REVIEW_BUILDER_VENDOR: ${{ inputs.builder-vendor }}
+        REVIEW_SUMMARY_GLOBS: ${{ inputs.summary-globs }}
+        REVIEW_NEVER_SEND_GLOBS: ${{ inputs.never-send-globs }}
+        EVENT_ACTION: ${{ github.event.action }}
+        OPENAI_API_KEY: ${{ steps.keys.outputs.OPENAI_API_KEY }}
+        GEMINI_API_KEY: ${{ steps.keys.outputs.GEMINI_API_KEY }}
+        IN_OPENAI_MODEL: ${{ inputs.openai-model }}
+        IN_GEMINI_MODEL: ${{ inputs.gemini-model }}
+        REVIEW_SHADOW_OPENAI_MODEL: ${{ inputs.shadow-openai-model }}
+        REVIEW_SHADOW_GEMINI_MODEL: ${{ inputs.shadow-gemini-model }}
+        REVIEW_SHADOW_UNTIL: ${{ inputs.shadow-until }}
+        REVIEW_SHADOW_OUT: ${{ runner.temp }}/review-shadow/review-shadow.jsonl
+      run: |
+        set +x
+        set -uo pipefail
+        if [ -n "$IN_OPENAI_MODEL" ]; then export REVIEW_OPENAI_MODEL="$IN_OPENAI_MODEL"; fi
+        if [ -n "$IN_GEMINI_MODEL" ]; then export REVIEW_GEMINI_MODEL="$IN_GEMINI_MODEL"; fi
+        unset IN_OPENAI_MODEL IN_GEMINI_MODEL
+        mkdir -p "$(dirname "$REVIEW_SHADOW_OUT")"
+        script="$GITHUB_ACTION_PATH/../../scripts/review_shadow.py"
+        if [ ! -f "$script" ] || [ -L "$script" ]; then echo "review-shadow: script not found; skipped"; exit 0; fi
+        python3 -I "$script" || true
+        exit 0
+
+    - name: Keep the shadow record (labels and numbers only)
+      if: always() && inputs.shadow == '1' && steps.keys.outcome == 'success'
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: review-shadow-pr${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/review-shadow/review-shadow.jsonl
+        if-no-files-found: ignore
+        retention-days: 30
