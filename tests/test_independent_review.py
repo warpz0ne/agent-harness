@@ -1787,5 +1787,11 @@ def test_head_moved_blocks_posting():
     assert ir.head_moved("abc", fetch=lambda: {"head": {"sha": "abc"}}) is False
     src = _p.read_text()
     # the check runs after the file listing and again right before anything is posted or signed
-    assert src.index('stop_if_head_moved(head_sha, "during the review")') < src.index("mine = own_comments(comments, BOT_LOGIN)")
+    # the head is checked again right before every write that names it: the verdict and each sign-off
+    assert src.count('stop_if_head_moved(head_sha, "before the verdict was posted")') == 2
+    assert 'stop_if_head_moved(head_sha, f"before the {role} sign-off")' in src
+    writes = list(re.finditer(r'\n\s+gh\(f"/repos/\{REPO\}/issues/(\{PR\}/comments|comments/\{mine)', src))
+    assert len(writes) == 3
+    for w in writes:
+        assert "stop_if_head_moved(head_sha" in src[:w.start()].rstrip().splitlines()[-1]
     assert ir.EXIT_HEAD_MOVED == 4

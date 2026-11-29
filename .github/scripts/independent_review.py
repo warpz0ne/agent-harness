@@ -1378,11 +1378,12 @@ def main():
     for l in top:
         print(l, file=sys.stderr)
     print(f"independent-review usage: {usage_line(use)}", file=sys.stderr)
-    stop_if_head_moved(head_sha, "during the review")
     mine = own_comments(comments, BOT_LOGIN)
     if mine:
+        stop_if_head_moved(head_sha, "before the verdict was posted")
         gh(f"/repos/{REPO}/issues/comments/{mine[0]['id']}", "PATCH", {"body": body})
     else:
+        stop_if_head_moved(head_sha, "before the verdict was posted")
         gh(f"/repos/{REPO}/issues/{PR}/comments", "POST", {"body": body})
     # No verdict on a quota stop, and no claim of independence when one vendor worked on both roles: no sign-off.
     if os.environ.get("GOV06_SIGNOFF") == "1" and not stopped and not shared_v:
@@ -1394,6 +1395,7 @@ def main():
                 f"; {len(sends[role])} re-sent this run, the rest unchanged since reviewed head {prev['head']}" if mode == "incremental"
                 else f"; resumed after a vendor error, {len(sends[role])} re-sent this run, the rest kept from head {prev['head']}"
                 if mode == "resume" else f"; no file patch changed since reviewed head {prev['head']}, result reused")
+            stop_if_head_moved(head_sha, f"before the {role} sign-off")
             gh(f"/repos/{REPO}/issues/{PR}/comments", "POST",
                {"body": signoff(role, replies[role], head_sha, len(entries) - n_data,
                                 complete=not unreadable and not too_big, scope=scope,
