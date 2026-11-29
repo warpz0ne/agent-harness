@@ -3,24 +3,26 @@
 
   python3 memory_flush_check.py --store PATH --notes FILE [--json]
 
-Every note is sorted into covered, superseded or missing. Only counts and, for missing notes, the line number and
-subject key are printed; note text is never printed. Exit 0 when nothing is missing, 1 when something is missing,
-2 on bad input.
+The store is reached only through its memory-store.yml (memory-store contract, major 1). For every note the tool
+runs the store's declared search command with the note text as one extra argument (no shell, working directory
+is the store) and counts the note as covered when the search prints anything. Only counts and, for missing notes,
+the line number and subject key are printed; note text and search output are never printed.
+Exit 0 when nothing is missing, 1 when something is missing, 2 on bad input (including a missing or invalid
+memory-store.yml and a failing search command).
 """
-import argparse, json, os, re, sys
+import argparse, json, os, re, shlex, subprocess, sys
 
-INACTIVE = {"tombstoned", "revoked", "superseded"}
+CONFIG = "memory-store.yml"
+CONTRACT_MAJOR = 1
 MAX_BYTES = 8 * 1024 * 1024
+SEARCH_TIMEOUT = 60
+REQUIRED_CHECKS = ("ci", "privacy-review")
+MERGE_VALUES = ("cautious", "auto_on_green")
+KEYS = ("contract", "search", "write", "required_checks", "merge", "gate_paths")
 
 
 class BadInput(Exception):
     pass
-
-
-def normalize(text):
-    """Collapse whitespace, lowercase, and strip trailing punctuation."""
-    t = re.sub(r"\s+", " ", text if isinstance(text, str) else "").strip().lower()
-    return t.rstrip(".,;:!?")
 
 
 def read_lines(path, label):
@@ -35,59 +37,131 @@ def read_lines(path, label):
         raise BadInput("%s is not UTF-8 text" % label)
 
 
-def facts_path(store):
-    if not os.path.isdir(store):
-        raise BadInput("store is not a directory")
-    data_dir, name = "data", "FACTS.jsonl"
-    cfg = os.path.join(store, "memory.config.json")
-    if os.path.isfile(cfg):
-        try:
-            with open(cfg, encoding="utf-8") as f:
-                c = json.load(f)
-        except (OSError, ValueError):
-            raise BadInput("memory.config.json is not valid JSON")
-        if not isinstance(c, dict):
-            raise BadInput("memory.config.json must hold an object")
-        if isinstance(c.get("data_dir"), str) and c["data_dir"]:
-            data_dir = c["data_dir"]
-        files = c.get("files")
-        if isinstance(files, dict) and isinstance(files.get("facts"), str) and files["facts"]:
-            name = files["facts"]
-    root = os.path.realpath(store)
-    path = os.path.realpath(os.path.join(root, data_dir, name))
-    if os.path.commonpath([root, path]) != root:
-        raise BadInput("the facts file must be inside the store")
-    if not os.path.isfile(path):
-        raise BadInput("facts file not found in the store")
-    return path
+def strip_comment(line):
+    """Remove a trailing `#` comment that is not inside quotes."""
+    quote = None
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
 
 
-def load_facts(path):
+def scalar(raw):
+    v = raw.strip()
+    if v[:1] in ("\"", "'"):
+        if len(v) < 2 or v[-1] != v[0]:
+            raise ValueError("unterminated quoted string")
+        return v[1:-1]
+    if v == "true":
+        return True
+    if v == "false":
+        return False
+    if re.fullmatch(r"-?\d+", v):
+        return int(v)
+    if v[:1] in "{&*|>!":
+        raise ValueError("anchors, maps and multi-line strings are not supported")
+    return v
+
+
+def inline_list(raw):
+    """Split the inside of a one-line `[a, b]` list on commas that are not inside quotes."""
+    items, cur, quote = [], "", None
+    for ch in raw:
+        if quote:
+            cur += ch
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+            cur += ch
+        elif ch == ",":
+            items.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if quote:
+        raise ValueError("unterminated quoted string")
+    items.append(cur)
+    items = [i for i in items if i.strip()] if len(items) == 1 else items
     out = []
-    for n, line in enumerate(read_lines(path, "facts file"), 1):
-        if not line.strip():
-            continue
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            raise BadInput("facts file line %d is not valid JSON" % n)
-        if not isinstance(rec, dict):
-            raise BadInput("facts file line %d is not an object" % n)
-        status = rec.get("status")
-        status = status.strip().lower() if isinstance(status, str) else ""
-        key = rec.get("subject_key")
-        date = rec.get("date")
-        out.append({"key": key if isinstance(key, str) and key else None,
-                    "text": normalize(rec.get("text")),
-                    "date": date[:10] if isinstance(date, str) else None,
-                    "status": status,
-                    "active": status not in INACTIVE,
-                    "superseded_by": bool(rec.get("superseded_by"))})
+    for i in items:
+        if not i.strip():
+            raise ValueError("empty list item")
+        out.append(scalar(i))
     return out
 
 
+def parse_config(lines):
+    """Parse the restricted YAML subset of memory-store.yml: top-level `key: value` lines, scalars or one-line lists."""
+    out = {}
+    for n, raw in enumerate(lines, 1):
+        line = strip_comment(raw).rstrip()
+        if not line.strip():
+            continue
+        if line[0] in " \t":
+            raise BadInput("%s line %d: nested or indented lines are not supported" % (CONFIG, n))
+        key, sep, rest = line.partition(":")
+        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or (rest and not rest.startswith(" ")):
+            raise BadInput("%s line %d: expected `key: value`" % (CONFIG, n))
+        if key in out:
+            raise BadInput("%s line %d: duplicate key %s" % (CONFIG, n, key))
+        rest = rest.strip()
+        try:
+            if rest.startswith("["):
+                if not rest.endswith("]"):
+                    raise ValueError("lists must be on one line")
+                out[key] = inline_list(rest[1:-1])
+            elif rest == "":
+                raise ValueError("a value is required")
+            else:
+                out[key] = scalar(rest)
+        except ValueError as e:
+            raise BadInput("%s line %d: %s" % (CONFIG, n, e))
+    return out
+
+
+def load_store(store):
+    """Read and validate memory-store.yml; return the config. There is no fallback: a store without one is bad input."""
+    if not os.path.isdir(store):
+        raise BadInput("store is not a directory")
+    path = os.path.join(store, CONFIG)
+    if not os.path.isfile(path):
+        raise BadInput("%s not found in the store; every store describes itself in that file" % CONFIG)
+    cfg = parse_config(read_lines(path, CONFIG))
+    for k in KEYS:
+        if k not in cfg:
+            raise BadInput("%s is missing the key %s" % (CONFIG, k))
+    if type(cfg["contract"]) is not int or cfg["contract"] != CONTRACT_MAJOR:
+        raise BadInput("%s declares contract %r but this tool supports major %d" % (CONFIG, cfg["contract"], CONTRACT_MAJOR))
+    if not isinstance(cfg["search"], str) or not cfg["search"].strip():
+        raise BadInput("%s: search must be a command" % CONFIG)
+    if cfg["write"] != "pull_request":
+        raise BadInput("%s: write must be pull_request in contract 1" % CONFIG)
+    checks = cfg["required_checks"]
+    if not isinstance(checks, list) or any(c not in checks for c in REQUIRED_CHECKS):
+        raise BadInput("%s: required_checks must be a list that includes %s" % (CONFIG, " and ".join(REQUIRED_CHECKS)))
+    if cfg["merge"] not in MERGE_VALUES:
+        raise BadInput("%s: merge must be one of %s" % (CONFIG, ", ".join(MERGE_VALUES)))
+    paths = cfg["gate_paths"]
+    if not isinstance(paths, list) or any(not isinstance(p, str) or not p for p in paths):
+        raise BadInput("%s: gate_paths must be a list of paths" % CONFIG)
+    try:
+        argv = shlex.split(cfg["search"])
+    except ValueError:
+        raise BadInput("%s: search is not a valid command line" % CONFIG)
+    if not argv:
+        raise BadInput("%s: search must be a command" % CONFIG)
+    cfg["search_argv"] = argv
+    return cfg
+
+
 def load_notes(path):
-    """Yield (line number, subject_key or None, normalized text, date or None) for each note."""
+    """Return (line number, subject_key or None, text) for each note."""
     notes = []
     for n, line in enumerate(read_lines(path, "notes file"), 1):
         s = line.strip()
@@ -100,43 +174,41 @@ def load_notes(path):
                 raise BadInput("notes file line %d is not valid JSON" % n)
             if not isinstance(o, dict):
                 raise BadInput("notes file line %d is not an object" % n)
-            key, date = o.get("subject_key"), o.get("date")
-            notes.append((n, key if isinstance(key, str) and key else None, normalize(o.get("text")),
-                          date[:10] if isinstance(date, str) and date else None))
+            key, text = o.get("subject_key"), o.get("text")
+            notes.append((n, key if isinstance(key, str) and key else None,
+                          " ".join(text.split()) if isinstance(text, str) else ""))
         else:
             m = re.match(r"[-*+]\s+(.*)", s)
             if m:
-                notes.append((n, None, normalize(m.group(1)), None))
+                notes.append((n, None, " ".join(m.group(1).split())))
     return notes
 
 
-def classify(note, facts, active_texts):
-    _, key, text, date = note
-    if text and text in active_texts:
-        return "covered"
-    if key:
-        same = [f for f in facts if f["key"] == key]
-        if same:
-            if date is None:
-                return "superseded"
-            for f in same:
-                if f["status"] == "superseded" and f["superseded_by"]:
-                    return "superseded"
-                if f["active"] and f["date"] and f["date"] >= date:
-                    return "superseded"
-    return "missing"
+def covered(store, argv, query):
+    """True when the store's search command prints anything for the query. A failing command is bad input."""
+    try:
+        r = subprocess.run(argv + [query], cwd=store, stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=SEARCH_TIMEOUT)
+    except OSError as e:
+        raise BadInput("cannot run the search command: %s" % (e.strerror or "failed"))
+    except subprocess.TimeoutExpired:
+        raise BadInput("the search command did not finish within %d seconds" % SEARCH_TIMEOUT)
+    if r.returncode != 0:
+        raise BadInput("the search command exited with status %d" % r.returncode)
+    return bool(r.stdout.strip())
 
 
 def run(store, notes_path):
-    facts = load_facts(facts_path(store))
+    cfg = load_store(store)
     notes = load_notes(notes_path)
-    active_texts = {f["text"] for f in facts if f["active"] and f["text"]}
-    result = {"covered": 0, "superseded": 0, "missing": 0, "missing_items": []}
-    for note in notes:
-        kind = classify(note, facts, active_texts)
-        result[kind] += 1
-        if kind == "missing":
-            result["missing_items"].append({"line": note[0], "subject_key": note[1]})
+    result = {"covered": 0, "missing": 0, "missing_items": []}
+    for line, key, text in notes:
+        query = text or key
+        if query and covered(store, cfg["search_argv"], query):
+            result["covered"] += 1
+        else:
+            result["missing"] += 1
+            result["missing_items"].append({"line": line, "subject_key": key})
     result["total"] = len(notes)
     return result
 
@@ -158,7 +230,7 @@ def main(argv=None):
     if a.json:
         print(json.dumps(res, indent=2, sort_keys=True))
     else:
-        print("notes: %d, covered: %d, superseded: %d, missing: %d" % (res["total"], res["covered"], res["superseded"], res["missing"]))
+        print("notes: %d, covered: %d, missing: %d" % (res["total"], res["covered"], res["missing"]))
         for it in res["missing_items"]:
             print("missing: line %d, subject_key %s" % (it["line"], it["subject_key"] or "(none)"))
     return 1 if res["missing"] else 0

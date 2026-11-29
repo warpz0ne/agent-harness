@@ -199,6 +199,55 @@ class Routing(unittest.TestCase):
         r, _ = self.ledger("ledger", "check", env={"HARNESS_ROUTING_LEDGER": bad})
         self.assertEqual(r.returncode, 1); self.assertIn("line 1", r.stderr)
 
+    GOOD_ROW = {"rev": "0123456789ab", "since": "2026-01-05", "source": "manual", "ref": "r", "reason": "x", "harness_version": None}
+
+    def check_rows(self, rows):
+        bad = os.path.join(self.d, "rows.jsonl")
+        with open(bad, "w") as f: f.write("".join(json.dumps(r) + "\n" for r in rows))
+        return self.ledger("ledger", "check", env={"HARNESS_ROUTING_LEDGER": bad})[0]
+
+    def test_ledger_rows_need_every_field(self):
+        r = self.check_rows([self.GOOD_ROW])
+        self.assertEqual(r.returncode, 1); self.assertNotIn("ledger line", r.stderr)     # valid row, just not the current revision
+        r = self.check_rows([{"rev": self.fp({}), "since": "2026-01-05"}])            # a fabricated final row cannot satisfy check
+        self.assertEqual(r.returncode, 1); self.assertIn("line 1", r.stderr); self.assertIn("missing source", r.stderr)
+        for k in self.GOOD_ROW:
+            row = dict(self.GOOD_ROW); del row[k]
+            r = self.check_rows([row])
+            self.assertEqual(r.returncode, 1, k); self.assertIn("is missing " + k, r.stderr)
+
+    def test_ledger_rows_have_valid_values(self):
+        cases = [("rev", "0123456789a"), ("rev", "0123456789AB"), ("rev", "0123456789xy"), ("rev", 5),
+                 ("since", "2026-13-01"), ("since", "yesterday"), ("since", "2026-1-5"), ("since", 20260105),
+                 ("source", "bogus"), ("source", None), ("ref", ""), ("ref", 3), ("reason", "  "), ("reason", None),
+                 ("harness_version", 5)]
+        for k, v in cases:
+            r = self.check_rows([dict(self.GOOD_ROW, **{k: v})])
+            self.assertEqual(r.returncode, 1, (k, v)); self.assertIn("ledger line 1: ", r.stderr, (k, v))
+            self.assertIn(k, r.stderr.split("ledger line 1: ")[1], (k, v))
+        r = self.check_rows([self.GOOD_ROW, "not an object"])
+        self.assertIn("ledger line 2: is not a JSON object", r.stderr)
+
+    def test_ledger_good_final_row_passes_and_add_validates(self):
+        r, led = self.ledger("ledger", "add", "--source", "manual", "--ref", "r", "--reason", "x")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(self.ledger("ledger", "check")[0].returncode, 0)
+        r, _ = self.ledger("ledger", "add", "--source", "card", "--ref", "", "--reason", "x", local={"lanes": {"reviewer": {"effort": "low"}}})
+        self.assertEqual(r.returncode, 1); self.assertIn("ref must be a non-empty string", r.stderr)
+
+    def test_remediation_command_is_shell_safe(self):
+        import shlex
+        for name in ("plain.jsonl", "with space.jsonl", "meta $(x); a|b&c'd\".jsonl"):
+            p = os.path.join(self.d, name)
+            r = run("--rules", self.write("l.json", {}), "--ledger", p, "ledger", "check", env=self.nocfg)
+            self.assertEqual(r.returncode, 1)
+            line = next(l for l in r.stderr.splitlines() if "ledger add" in l)
+            argv = shlex.split(line)                                           # one command: no pipes or stray words
+            self.assertEqual(argv[:4], ["routing.py", "--ledger", p, "ledger"], name)
+            self.assertEqual(argv[4:], ["add", "--source", "manual", "--ref", "REF", "--reason", "WHY"])
+        r = run("--rules", self.write("l.json", {}), "ledger", "check", env=dict(self.nocfg, HARNESS_ROUTING_LEDGER=os.path.join(self.d, "e.jsonl")))
+        self.assertIn("routing.py ledger add --source manual", r.stderr)
+
     def test_overrides_listing(self):
         ovs = [entry(id="a-one"), entry(id="b-open", expires=None), entry(id="c-future", since="2026-06-01", expires="2026-07-01")]
         r = run("--rules", self.write("l.json", {"temporary_overrides": ovs}), "--today", "2026-01-05", "overrides", env=self.nocfg)
