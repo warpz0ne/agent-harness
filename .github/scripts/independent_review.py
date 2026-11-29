@@ -38,6 +38,7 @@ BOT_LOGIN = os.environ.get("BOT_LOGIN", "github-actions[bot]")   # only this aut
 CHUNK = 150_000          # each model call reviews at most this many characters
 ROLES = ("reviewer", "tester")
 EXIT_QUOTA = 3           # BLOCKED: a vendor is missing or limited (run.sh passes it through)
+EXIT_HEAD_MOVED = 4      # the pull request's head changed while it was being reviewed: nothing is posted or signed
 # ---- Vendors (fixed per role; nothing ever switches) -------------------------------------------------------------
 # REVIEW_ORDER only assigns the two roles. A role whose vendor has no key, or is the builder's company, or hits a
 # limit makes the run BLOCKED; no other vendor takes its place.
@@ -1143,6 +1144,20 @@ def plan(prev, hashes, force_full=False, max_incremental=None):
     return "incremental", both(send), f"{len(send)} of {len(hashes)} files changed or named since {prev['head']}"
 
 
+def head_moved(expected, fetch=None):
+    """True when the pull request's head is no longer `expected`. A verdict or sign-off names one exact commit, so it is
+    only posted when the head that was read at the start is still the head at the moment of posting."""
+    fetch = fetch or (lambda: gh(f"/repos/{REPO}/pulls/{PR}"))
+    return fetch()["head"]["sha"] != expected
+
+
+def stop_if_head_moved(expected, when):
+    if head_moved(expected):
+        print(f"independent-review: BLOCKED: the head moved away from {expected} {when}; nothing was posted or "
+              "signed. The run for the new head reviews it.", file=sys.stderr)
+        sys.exit(EXIT_HEAD_MOVED)
+
+
 def main():
     if not (REPO and PR and GH):
         sys.exit("GITHUB_REPOSITORY, PR_NUMBER and GITHUB_TOKEN are required")
@@ -1179,6 +1194,7 @@ def main():
         if len(batch) < 100:
             break
         page += 1
+    stop_if_head_moved(head_sha, "while the changed files were being listed")
     entries, unreadable = collect_entries(files, pr, gh)
     by_name = {n: part for n, part, _ in entries}
     hashes = {n: patch_hash(part) for n, part, _ in entries}
@@ -1362,6 +1378,7 @@ def main():
     for l in top:
         print(l, file=sys.stderr)
     print(f"independent-review usage: {usage_line(use)}", file=sys.stderr)
+    stop_if_head_moved(head_sha, "during the review")
     mine = own_comments(comments, BOT_LOGIN)
     if mine:
         gh(f"/repos/{REPO}/issues/comments/{mine[0]['id']}", "PATCH", {"body": body})

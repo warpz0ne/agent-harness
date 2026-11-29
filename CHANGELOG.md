@@ -1,6 +1,8 @@
 # Changelog
 
 ## v0.5.0
+
+- Independent review: the pull request's head is read again after the file listing and right before anything is posted or signed; if it moved, the run stops with exit 4 and posts nothing, so a verdict always covers exactly the commit it names.
 The memory link is now optional and described by a contract, and routing changes are fingerprinted and logged.
 
 **Contract change:** harness_rules 1.0 introduced (`contracts.json`).

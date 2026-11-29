@@ -1780,3 +1780,12 @@ def test_invalid_never_send_entry_fails_closed():
                REVIEW_NEVER_SEND_GLOBS="data/\n../secret/")
     p = subprocess.run([sys.executable, "-I", str(script)], env=env, capture_output=True, text=True, timeout=60)
     assert p.returncode != 0 and "bad REVIEW_NEVER_SEND_GLOBS" in p.stderr, p.stderr
+
+
+def test_head_moved_blocks_posting():
+    assert ir.head_moved("abc", fetch=lambda: {"head": {"sha": "def"}}) is True
+    assert ir.head_moved("abc", fetch=lambda: {"head": {"sha": "abc"}}) is False
+    src = _p.read_text()
+    # the check runs after the file listing and again right before anything is posted or signed
+    assert src.index('stop_if_head_moved(head_sha, "during the review")') < src.index("mine = own_comments(comments, BOT_LOGIN)")
+    assert ir.EXIT_HEAD_MOVED == 4
