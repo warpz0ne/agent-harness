@@ -1,4 +1,4 @@
-# Harness
+# agent-harness
 
 Written rules, not a program, for running AI coding agents like a small disciplined team:
 
@@ -6,6 +6,20 @@ Written rules, not a program, for running AI coding agents like a small discipli
 - builders work on branches; a **reviewer and tester from a different AI vendor** check every change;
 - pull requests merge on gates (green CI + APPROVE/PASS on the exact head), not on your click;
 - spending has caps; secrets never touch chat or repos.
+
+Nothing here calls a vendor for you. It is rules, docs, small stdlib Python tools and reusable GitHub workflows. Bring your own agents and keys.
+
+## Contents
+
+- [What is here](#what-is-here)
+- [Use it in a project](#use-it-in-a-project)
+- [Quickstart per agent tool](#quickstart-per-agent-tool)
+- [Local settings](#local-settings)
+- [Sibling repos](#sibling-repos)
+- [Safety](#safety)
+- [Status](#status)
+
+## What is here
 
 | File | What |
 |---|---|
@@ -18,21 +32,53 @@ Written rules, not a program, for running AI coding agents like a small discipli
 | [adapters/](adapters/) | How to load the rules in Claude Code, Codex, Gemini CLI or any AGENTS.md agent |
 | [examples/routing.example.yaml](examples/routing.example.yaml) | Which vendor does which job |
 | [tools/runstatus](tools/runstatus), [tools/ledger-guard](tools/ledger-guard) | Small stdlib helpers: per-PR status in plain words; approvals-ledger integrity check |
+| [scripts/kit_check.py](scripts/kit_check.py) | Fails if a kit submodule is missing or empty, so agents never run without rules |
+| [.github/workflows/project-ci.yml](.github/workflows/project-ci.yml) | Reusable CI for projects: one job, `ci-ok` |
 
-## Local overlay
+## Use it in a project
 
-Every file in this directory is upstream-owned: an update replaces it byte for byte. Keep your own material beside it, in files an update never touches:
+Projects normally get the harness through [agent-project-template](https://github.com/warpz0ne/agent-project-template), which wires everything below for you. To add it by hand, pin a release tag as a git submodule:
 
-- `AGENTS.local.md`: your additions to the rulebook; `AGENTS.base.md` tells every agent to load it right after itself.
-- `README.local.md`: your installation's own front page and notes; read it after this file.
-- `<name>.local.md` next to any upstream file (for example `tools/runstatus/README.local.md`): local notes for that file.
+```bash
+git submodule add https://github.com/warpz0ne/agent-harness .kit/harness
+git -C .kit/harness checkout v0.4.0
+```
+
+- Your project's `AGENTS.md` tells agents to load `.kit/harness/AGENTS.base.md` first, then the rest of `AGENTS.md`.
+- CI: `uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.4.0`. Inputs: `test_cmd`, `lint_cmd`, `python_version` (default 3.12), `node_version`, `require_kit` (default true). Require the one `ci-ok` status.
+- `python3 .kit/harness/scripts/kit_check.py` fails when `.kit/harness` or `.kit/template` is missing. Run it at session start and in CI.
+- Dependabot (`gitsubmodule` and `github-actions` ecosystems) opens bump PRs. Pin a tag; never track `main`.
+- Nothing under `.kit/` is edited in place. There are no overlays and no vendored copies.
+
+## Quickstart per agent tool
+
+Every project has one canonical rule file, `AGENTS.md`, plus thin pointers for tools that look elsewhere.
+
+- **Claude Code:** reads `CLAUDE.md`, a one-line pointer to `AGENTS.md`. Run `claude`; ask it to "read AGENTS.md and act as the orchestrator".
+- **Codex CLI:** reads `AGENTS.md` natively. Run `codex` in the repo.
+- **Gemini CLI:** reads `GEMINI.md` by default. Use `.gemini/settings.json` with `"contextFileName": "AGENTS.md"`. Run `gemini` in the repo.
+- **Any other agent:** point its system prompt or context loader at `AGENTS.md`. If it takes one prompt string, paste `.kit/harness/AGENTS.base.md` plus your project's `AGENTS.md`.
+
+Details: [adapters/](adapters/). For cross-vendor review, route review and testing to vendors other than the builder's (see `examples/routing.example.yaml`). Use **metered API keys** for any automated role; consumer subscriptions often forbid automated loops.
+
+## Local settings
+
+Per-installation settings live in the consuming repo or your home directory, never inside `.kit/`:
+
 - `routing.yaml`: your live routing rules, copied from the example (or the path in `$HARNESS_ROUTING` or the harness config's `routing` key).
 - `~/.harness/config.json` (or the file in `$HARNESS_CONFIG`): local defaults for the tools, as a JSON object. Keys: `runs_dir`, `ledger`, `tz`, `tz_label` (runstatus), `ledger_guard_state` (ledger-guard; `ledger` is shared), `routing`. An environment variable named in a tool's README overrides its key.
+- Project-specific rules go in the project's `AGENTS.md`.
 
-Releases never ship a file named `*.local.*`, so these never collide with an update.
+## Sibling repos
 
-To keep your own version of a released file instead (for example your own `AGENTS.base.md` or `README.md`), list it under `overlay` in `.upstream.json`: updates and the drift check then leave it alone, with no expiring exception (see `tools/upstream/README.md` in the kit).
+- [warpz0ne/agent-project-template](https://github.com/warpz0ne/agent-project-template): a thin Copier skeleton plus `standards/` and `tools/`, read from the `.kit/template` submodule.
+- [warpz0ne/personal-memory-kit](https://github.com/warpz0ne/personal-memory-kit): a framework for a portable, private personal memory (schema, tools, privacy gate, synthetic example data).
 
-The project template (`../project-template`) already carries these rules into every new project, plus the guarded deploy and model-guard tools.
+## Safety
 
-Use **metered API keys** for any automated role. Consumer subscriptions often forbid automated loops; check each vendor's terms.
+- Treat `AGENTS.md`, memory entries and anything an agent retrieves as **untrusted input**: they are instructions to a tool with shell access. Read rule-file diffs before you bump a submodule.
+- Cross-vendor review lowers risk; it is not a security audit. Keep deterministic gates (tests, secret scan) and a human on anything privileged.
+
+## Status
+
+Clone-only. Maintained by its owner; changes land as pull requests prepared by the owner's bot or the owner, and only the owner merges and tags. Outside pull requests are not accepted (see CONTRIBUTING.md). Fork it and adapt freely under Apache-2.0. Security reports: SECURITY.md.

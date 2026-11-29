@@ -1,8 +1,6 @@
 # AGENTS.base.md: the harness rulebook
 
-Provider-neutral rules for a small team of AI agents working for one owner. Load this file, then `AGENTS.local.md` if it exists beside it, then your project's `AGENTS.md`. Where they differ, the later file wins for its own scope only.
-
-**Local overlay.** `AGENTS.local.md` holds one installation's own additions to this rulebook (its orchestrator's name, its lanes, its private tools). It is never shipped or replaced by an upstream update, so keep every local rule there and leave this file as released.
+Provider-neutral rules for a small team of AI agents working for one owner. Load this file first, then your project's `AGENTS.md`. Where they differ, the later file wins for its own scope only. This file is used as released; project-specific rules belong in the project's `AGENTS.md`.
 
 ## Roles
 
@@ -61,7 +59,7 @@ Provider-neutral rules for a small team of AI agents working for one owner. Load
 ## Deployments
 
 - Bundle: merge what is ready, then deploy once. Deploy only what changed; docs- and test-only merges never deploy.
-- Production deploys and migrations go only through the guarded deploy script (`project-template/template/tools/deploy`).
+- Production deploys and migrations go only through the project's guarded deploy script (from the project template).
 - Verify once, live, after each deploy, then report once.
 
 ## Diagrams

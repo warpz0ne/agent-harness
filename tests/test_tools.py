@@ -88,14 +88,14 @@ class LocalOverlay(unittest.TestCase):
     def read(self, *p):
         with open(os.path.join(HERE, "..", *p)) as f: return f.read()
 
-    def test_rulebook_loads_the_local_overlay_right_after_itself(self):
+    def test_rulebook_loads_the_project_agents_file_after_itself(self):
         s = self.read("AGENTS.base.md")
-        self.assertIn("Load this file, then `AGENTS.local.md` if it exists beside it, then your project's `AGENTS.md`", s)
-        self.assertIn("never shipped or replaced by an upstream update", s)
+        self.assertIn("Load this file first, then your project's `AGENTS.md`", s)
+        self.assertNotIn("AGENTS.local.md", s)
 
-    def test_readme_documents_every_overlay_and_config_key(self):
+    def test_readme_documents_every_config_key(self):
         s = self.read("README.md")
-        for x in ("`AGENTS.local.md`", "`README.local.md`", "`<name>.local.md`", "`routing.yaml`", "`$HARNESS_ROUTING`",
+        for x in ("`routing.yaml`", "`$HARNESS_ROUTING`",
                   "`~/.harness/config.json`", "`$HARNESS_CONFIG`", "`runs_dir`", "`ledger`", "`tz`", "`tz_label`",
                   "`ledger_guard_state`", "`routing`"):
             self.assertIn(x, s)

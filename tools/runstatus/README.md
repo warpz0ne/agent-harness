@@ -16,4 +16,4 @@ Stages: built reviewed tested carded ledgered merged deployed stopped. Files are
 | Time zone (IANA name) | `HARNESS_TZ` | `tz` | `UTC` |
 | Label printed after times | `HARNESS_TZ_LABEL` | `tz_label` | the zone's abbreviation |
 
-The harness config is `$HARNESS_CONFIG`, else `~/.harness/config.json` if it exists (a JSON object; a malformed file is ignored with one warning). Local notes for your installation go in `README.local.md` beside this file.
+The harness config is `$HARNESS_CONFIG`, else `~/.harness/config.json` if it exists (a JSON object; a malformed file is ignored with one warning).

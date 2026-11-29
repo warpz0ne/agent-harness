@@ -12,4 +12,4 @@ The first run records a baseline. Later runs warn when lines disappear or change
 | Ledger | `--ledger` | `LEDGER_GUARD_LEDGER` | `ledger` | `~/.harness/approvals/ledger.jsonl` |
 | State | `--state` | `LEDGER_GUARD_STATE` | `ledger_guard_state` | `~/.harness/ledger-guard/state.json` |
 
-The harness config is `$HARNESS_CONFIG`, else `~/.harness/config.json` if it exists (a JSON object; a malformed file is ignored with one warning). Local notes (for example where your scripts call it) go in `README.local.md` beside this file.
+The harness config is `$HARNESS_CONFIG`, else `~/.harness/config.json` if it exists (a JSON object; a malformed file is ignored with one warning).

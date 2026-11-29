@@ -3,4 +3,4 @@ Gemini CLI reads `GEMINI.md` by default. Point it at the shared file instead wit
 ```json
 { "contextFileName": "AGENTS.md" }
 ```
-The project template and personal-memory ship this file already.
+The agent-project-template ships this file already.
