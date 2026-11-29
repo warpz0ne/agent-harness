@@ -13,9 +13,9 @@ public_lint() adds the stricter checks for a page meant for the open web (the pu
 build.py): file names with a code or data extension, slash-joined tokens (repository slugs, file
 paths, `folder/`), hex runs of 7 or more characters that contain a digit (commit ids), `$`
 followed by digits and amounts written with another currency sign or code (`€450`, `450 USD`, `USD 450`), and whole words from the data file's forbidden lists
-(repository and organisation names, internal nicknames). It reads the text as written, normalised
+(repository and organisation names, internal zornames). It reads the text as written, normalised
 and as rendered plain text (markdown_plain: entities decoded, backslash escapes and emphasis
-markers dropped), and matches words after casefolding, so `Ni**ck**bot`, `&#36;450`, `\\$450` or
+markers dropped), and matches words after casefolding, so `Zo**r**bot`, `&#36;450`, `\\$450` or
 `HARNESS` hide nothing.
 
 Python standard library only.
@@ -101,7 +101,7 @@ LINK = re.compile(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])")
 def markdown_plain(text: str) -> str:
     """Roughly what a reader sees once Markdown is rendered (the Notes guard checks rendered
     text the same way): HTML entities decoded until stable, backslash escapes dropped, emphasis,
-    strike and code markers removed (so `Ni**ck**bot` reads as one word), then normalise()."""
+    strike and code markers removed (so `Zo**r**bot` reads as one word), then normalise()."""
     for _ in range(5):
         new = html.unescape(text)
         if new == text:

@@ -21,7 +21,7 @@ Chapters and the public post (`public/post.md`) cite facts with HTML comments
 nothing cites; citations are collected from every *.md under the facts file's folder, so the
 chapters, the README and the public post all count.
 
-Repositories: `harness` is this checkout. Others are found through the data file's `repos` map
+Repositories: the data file's `verified_repo` is this checkout (the consuming repo root). Others are found through the data file's `repos` map
 (paths relative to this checkout), overridable with ARCH_DOC_REPO_<NAME> (upper case, "-" as
 "_"). There is no git fallback: a file missing from the working tree is DRIFT.
 `--local` checks only facts whose repo is this one and prints SKIP for the others.
@@ -227,7 +227,7 @@ def allowed_for(name: str, data: dict) -> str:
 
 
 def repo_for(name: str, data: dict, base: Path = ROOT) -> Repo:
-    if name == data.get("verified_repo", "harness"):
+    if name == data.get("verified_repo", "local"):
         return Repo(base, allowed_for(name, data))
     env = os.environ.get("ARCH_DOC_REPO_" + name.upper().replace("-", "_"))
     rel = data.get("repos", {}).get(name)
@@ -245,7 +245,7 @@ def citations(doc_root: Path) -> dict[str, list[str]]:
 
 def run(facts_path: Path, data: dict, local: bool, out=print, base: Path = ROOT) -> int:
     facts = load_facts(facts_path)
-    here = data.get("verified_repo", "harness")
+    here = data.get("verified_repo", "local")
     for fact in facts:  # every path is checked against its repo's allowed area before any read
         allowed = allowed_for(fact["repo"], data).strip("/")
         if allowed:

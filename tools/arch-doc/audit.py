@@ -6,7 +6,7 @@
 
 Two ways to fetch, per repository (other than this one), from the data file:
 
-- **Path-limited** (`allowed_paths`, e.g. a personal-memory repository limited to `framework`):
+- **Path-limited** (`allowed_paths`, e.g. a private repository limited to one public folder):
   fetched through the GitHub git trees and blobs APIs (`gh api --hostname github.com`) at one
   pinned commit, walking trees by tree SHA only (root tree from the commit object, then each
   subtree's SHA from its parent listing; never a `<commit>:<path>` revspec). The trees above the allowed folder (for a one-level folder, the root tree) are
@@ -345,7 +345,7 @@ def audit(facts_path: Path, data: dict, given: dict[str, Path], workdir: Path, o
 
 def _audit(facts_path: Path, data: dict, given: dict[str, Path], workdir: Path, out, api) -> tuple[int, dict]:
     facts = drift.load_facts(facts_path)
-    here = data.get("verified_repo", "harness")
+    here = data.get("verified_repo", "local")
     cfg = data.get("audit", {})
     repos = sorted({f["repo"] for f in facts} - {here})
     report: dict = {"date": dt.date.today().isoformat(), "repos": {}}

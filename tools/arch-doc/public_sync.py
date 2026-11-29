@@ -3,7 +3,7 @@
 
 The Notes page publishes only docs/architecture/public/post.md (build.py --profile public). A pull request that
 changes an internal chapter or a decision record but not the public article would leave the page silently behind
-(it happened on 2026-11-26 with the Frontier Scanner and the Jev takeover plan). This check fails such a pull
+This check fails such a pull
 request unless its description carries one line saying why the article needs no change:
 
     Public-article: no change needed (<reason>)

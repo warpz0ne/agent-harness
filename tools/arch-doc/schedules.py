@@ -3,10 +3,10 @@
 
 Standard library only. The data file is config/arch-doc.schedules.json: `jobs` are hand-written (the
 orchestrator's tasks, generic purposes only), `repo_run_jobs` are generated here from every listed repo's
-GitHub Actions `schedule:` crons (`.github/workflows/*.yml` and `.yaml`). harness is this checkout; another
+GitHub Actions `schedule:` crons (`.github/workflows/*.yml` and `.yaml`). The data file's `verified_repo` is this checkout; another
 repo is scanned only when its checkout is given with `--repo NAME=PATH` (or `ARCH_DOC_REPO_<NAME>`, the
-audit's convention). Entries of a repo that is not given are kept as they are, so a run in harness CI (no
-other checkouts) still checks harness's own entries.
+audit's convention). Entries of a repo that is not given are kept as they are, so a run in the local repo's CI (no
+other checkouts) still checks its own entries.
 
 Chapter 15 (docs/architecture/chapters/15-schedules.md) gets two tables between markers:
 `<!-- schedules:assistant:begin/end -->` (orchestrator-run and hark-only jobs) and

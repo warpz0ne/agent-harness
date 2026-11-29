@@ -577,7 +577,7 @@ class DriftTests(unittest.TestCase):
 
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True)
-        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t.invalid",
+        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "commit", "-qm", "x"], check=True)
         self.write(self.FACTS.replace("{sec}", self.sec), self.IDS)
         (self.repo / "RULES.md").unlink()  # still at HEAD, gone from the working tree
@@ -767,7 +767,7 @@ class PublicProfileTests(unittest.TestCase):
                      "repos": {"repo": ".", "sample-repo": "../sample-repo"},
                      "audit": {"sample-repo": {"url": "https://github.com/example-org/sample-repo.git"}},
                      "public": {"title": "A public title", "summary": "For readers.", "tags": ["design"],
-                                "forbidden_words": ["nickbot"], "forbidden_words_exact": ["Nick"],
+                                "forbidden_words": ["zorbot"], "forbidden_words_exact": ["Zor"],
                                 "allowed_words_exact": ["SampleRepo"]}}
         self.out = self.root / "out"
 
@@ -846,8 +846,8 @@ class PublicProfileTests(unittest.TestCase):
             "path or slug ": "It lives in example-org/sample-repo now.",
             "hex run": "Fixed in 1a2b3c4 last week.",
             "money amount": "It costs $12 a month.",
-            "forbidden word: nickbot": "Ask NickBot.",
-            "forbidden word: Nick": "Nick said so.",
+            "forbidden word: zorbot": "Ask ZorBot.",
+            "forbidden word: Zor": "Zor said so.",
             "forbidden word: sample-repo": "The sample-repo repository.",
             "forbidden word: example-org": "Owned by example-org.",
         }
@@ -859,9 +859,9 @@ class PublicProfileTests(unittest.TestCase):
 
     def test_rendered_text_evasions_are_caught(self):
         cases = {
-            "emphasis split": ("Ask Nick**bot** today.", "forbidden word: nickbot"),
-            "underscore emphasis": ("Ask _Nick_bot today.", "forbidden word: nickbot"),
-            "code span split": ("Ask Nick`bot` today.", "forbidden word: nickbot"),
+            "emphasis split": ("Ask Zor**bot** today.", "forbidden word: zorbot"),
+            "underscore emphasis": ("Ask _Zor_bot today.", "forbidden word: zorbot"),
+            "code span split": ("Ask Zor`bot` today.", "forbidden word: zorbot"),
             "decimal entity": ("It costs &#36;450 a month.", "money amount"),
             "named entity": ("It costs &dollar;450 a month.", "money amount"),
             "double-encoded entity": ("It costs &amp;#36;450 a month.", "money amount"),
@@ -869,8 +869,8 @@ class PublicProfileTests(unittest.TestCase):
             "escaped slash path": ("See tools\\/ for that.", "path or slug"),
             "upper-case repo name": ("The SAMPLE-REPO repository.", "forbidden word: sample-repo"),
             "mixed-case org name": ("Owned by Example-Org.", "forbidden word: example-org"),
-            "upper-case exact word": ("NICK said so.", "forbidden word: Nick"),
-            "full-width letters": ("Ask ＮｉｃｋＢｏｔ.", "forbidden word: nickbot"),
+            "upper-case exact word": ("ZOR said so.", "forbidden word: Zor"),
+            "full-width letters": ("Ask ＺｏｒＢｏｔ.", "forbidden word: zorbot"),
             "denylist through emphasis": ("Hello secret**vault**.", "rendered: denylisted term: secretvault"),
         }
         for name, (text, kind) in cases.items():
@@ -898,8 +898,8 @@ class PublicProfileTests(unittest.TestCase):
         self.assertTrue(any(f.startswith("meta.toml: public lint: money") for f in found), found)
 
     def test_text_split_across_markup_is_still_one_word(self):
-        self.post("Ask Nick<b>bot</b> and Nick**bot** today.\n")
-        self.assertTrue(any("forbidden word: nickbot" in f for f in self.build()))
+        self.post("Ask Zor<b>bot</b> and Zor**bot** today.\n")
+        self.assertTrue(any("forbidden word: zorbot" in f for f in self.build()))
 
     def test_figure_must_stand_alone_and_name_an_svg(self):
         for text in ("Text ![m](../diagrams/out/pub-map.svg) more.", "![m](../diagrams/out/Map.SVG)"):
@@ -930,9 +930,9 @@ class PublicProfileTests(unittest.TestCase):
 
 
     def test_allowed_words_pass(self):
-        self.post("Nickname and NickBotany are other words; e.g. a sample project, 2026-01-02, 20% and Version 2.\n")
+        self.post("Zorname and ZorBotany are other words; e.g. a sample project, 2026-01-02, 20% and Version 2.\n")
         found = self.build()
-        self.assertEqual([f for f in found if "public lint" in f and "nick" in f.lower()], [], found)
+        self.assertEqual([f for f in found if "public lint" in f and "zor" in f.lower()], [], found)
         self.assertEqual(found, [])
 
     def test_main_refuses_sha_and_audit_in_public_profile(self):
@@ -1062,9 +1062,9 @@ class ReportTests(unittest.TestCase):
 
     def test_lint_text_reads_text_and_attributes_but_not_geometry(self):
         page = report.page(title="T", summary="S", kicker="K", byline="B", toc=[], footer="F",
-                           body='<p>Nick<b>bot</b></p><svg aria-label="label text"><path d="M123456789 0"/></svg>')
-        self.assertIn("Nickbot", report.lint_text(page, sep=""))
-        self.assertIn("Nick bot", report.lint_text(page, sep=" "))
+                           body='<p>Zor<b>bot</b></p><svg aria-label="label text"><path d="M123456789 0"/></svg>')
+        self.assertIn("Zorbot", report.lint_text(page, sep=""))
+        self.assertIn("Zor bot", report.lint_text(page, sep=" "))
         self.assertIn("label text", report.lint_text(page))
         self.assertNotIn("123456789", report.lint_text(page))
 
@@ -1112,13 +1112,13 @@ class PublicLintTests(unittest.TestCase):
                 self.assertEqual(lint(text), [], text)
 
     def test_link_split_words(self):
-        for text in ("Nick[bot]()", "Ni[ck](x)bot", "Nick[bot][ref]", "![Nick](x)bot"):
+        for text in ("Zor[bot]()", "Zo[r](x)bot", "Zor[bot][ref]", "![Zor](x)bot"):
             with self.subTest(text=text):
-                self.assertIn("forbidden word: nickbot", privacy.public_lint(text, ["nickbot"]))
+                self.assertIn("forbidden word: zorbot", privacy.public_lint(text, ["zorbot"]))
 
     def test_markdown_plain(self):
         plain = privacy.markdown_plain
-        self.assertEqual(plain("Ni**ck**bot"), "Nickbot")
+        self.assertEqual(plain("Zo**r**bot"), "Zorbot")
         self.assertEqual(plain("&#36;450 and &amp;#36;9"), "$450 and $9")
         self.assertEqual(plain("\\$450 \\*x\\*"), "$450 x")
         self.assertEqual(plain("ＡＢ"), "AB")
@@ -1150,7 +1150,7 @@ class AuditTests(unittest.TestCase):
         _git("-C", str(self.remote), "init", "-q")
         _git("-C", str(self.remote), "config", "uploadpack.allowFilter", "true")
         _git("-C", str(self.remote), "add", "-A")
-        _git("-C", str(self.remote), "-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "x")
+        _git("-C", str(self.remote), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x")
         self.here = base / "here"
         (self.here / "docs" / "chapters").mkdir(parents=True)
         self.facts = self.here / "docs" / "facts.toml"
@@ -1207,7 +1207,7 @@ class AuditTests(unittest.TestCase):
 
     def test_clone_mode_reports_drift(self):
         (self.remote / "framework" / "RULES.md").write_text("## One\n\nchanged\n", encoding="utf-8")
-        _git("-C", str(self.remote), "-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qam", "y")
+        _git("-C", str(self.remote), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "y")
         lines: list[str] = []
         with self.local_clone():
             code, _ = audit.audit(self.facts, self.clone_data(), {}, self.work("w2"), out=lines.append)
@@ -1215,7 +1215,7 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("DRIFT r-grep") for line in lines))
 
     BAD_CLONE_URLS = ["--upload-pack=x", "ext::sh -c x", "file:///etc", "http://github.com/a/b",
-                      "git@github.com:a/b", "https://evil.com/a/b", "https://github.com/a/b/c",
+                      "git@example.com:a/b", "https://evil.com/a/b", "https://github.com/a/b/c",
                       "https://github.com/a/..", "https://github.com/a/b x", "https://github.com/a/b\n",
                       "https://github.com.evil.com/a/b", "https://github.com/-a/b", "", None, 7]
 
@@ -1986,7 +1986,7 @@ class JoinedNameLintTests(unittest.TestCase):
         for text in ("the agent harness", "the agent harness.", "an agent harness, then", "(agent harness)"):
             with self.subTest(text=text):
                 self.assertEqual(lint(text, **kw), [])
-        self.assertIn("forbidden word: nickbot", lint("the nickbot_x job", ["nickbot"]))
+        self.assertIn("forbidden word: zorbot", lint("the zorbot_x job", ["zorbot"]))
         self.assertEqual(lint("MyRepo", words_exact=["myrepo"], allowed_exact=["MyRepo"]), [])
         self.assertTrue(lint("MyRepo-app", words_exact=["myrepo"], allowed_exact=["MyRepo"]))
 

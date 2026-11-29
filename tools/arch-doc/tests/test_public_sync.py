@@ -18,7 +18,7 @@ class PublicSync(unittest.TestCase):
         self.assertIn(CH, msg)
 
     def test_decision_without_article_fails(self):
-        self.assertFalse(check(["docs/decisions/0003-jev-takeover-card.md"], "")[0])
+        self.assertFalse(check(["docs/decisions/0003-sample-decision.md"], "")[0])
 
     def test_with_article_passes(self):
         self.assertTrue(check([CH, "docs/architecture/public/post.md"], "")[0])

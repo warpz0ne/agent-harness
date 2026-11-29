@@ -4,7 +4,7 @@
     render.py [--src DIR] [--out DIR] [--only NAME ...]   # render (needs `npm ci` here; Node only)
     render.py --check-stale [--src DIR] [--out DIR]       # CI: no Node
 
-The standard (owner decision 2026-11-16): every diagram is a D2 text file rendered in D2's
+The standard (design decision 2026-11-16): every diagram is a D2 text file rendered in D2's
 sketch mode (`sketch: true`) with the ELK layout. Sequence diagrams are D2
 `shape: sequence_diagram`, sketched like everything else; there are no exceptions.
 

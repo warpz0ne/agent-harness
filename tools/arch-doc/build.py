@@ -312,7 +312,7 @@ def facts_table(doc: Path, data: dict, sha: str, date: str, audit: dict | None) 
         return ""
     with open(facts_path, "rb") as fh:
         facts = tomllib.load(fh).get("fact", [])
-    here = data.get("verified_repo", "harness")
+    here = data.get("verified_repo", "local")
     counts: dict[str, int] = {}
     for f in facts:
         counts[f["repo"]] = counts.get(f["repo"], 0) + 1
@@ -362,7 +362,7 @@ def build(doc: Path, out: Path, data: dict, sha: str, date: str, root: Path = RO
             raw = raw.replace(FACTS_TABLE, facts_table(doc, data, sha, date, audit))
         body = strip_html(raw)
         parts.append(demote(rewrite_links(body, rel(ch), images)).strip() + "\n")
-    repo = data.get("verified_repo", "harness")
+    repo = data.get("verified_repo", "local")
     parts.append(f"---\n\nVerified against {repo}@{sha} on {date}.\n")
     body = "\n".join(p.strip() + "\n" for p in parts)
     body = re.sub(r"\n{3,}", "\n\n", body)

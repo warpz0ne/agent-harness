@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Give the public report.html the Notes essay's typography before it is copied to Notes.
 
-Owner decision 2026-11-17 (published note "Building with Agentic Teams"): the note uses exactly the
+Design decision 2026-11-17: the published note uses exactly the
 essay's type: Inter body and Kalam figure labels from the same Google Fonts source, the essay's sizes,
 line-height, letter-spacing and body colours. This is the same edit that was made by hand for the first
 publication, made repeatable so a republish is one command:

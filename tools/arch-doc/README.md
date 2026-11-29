@@ -47,14 +47,15 @@ checkout included) is DRIFT.
 The tool is generic: every specific value comes from the consuming repository's
 `config/arch-doc.data.json`, and the spec lives in that repository's `docs/architecture/`. Consume the
 tool by pinned reference (for example the agent-harness submodule at `.kit/harness`) and run it from the
-consuming repository's root, e.g. `python3 .kit/harness/tools/arch-doc/drift.py --local`. The root is
+consuming repository's root (this matters: run from inside the tool checkout, the git top level
+is the tool's own repo; outside any git checkout, set `ARCH_DOC_ROOT`), e.g. `python3 .kit/harness/tools/arch-doc/drift.py --local`. The root is
 `$ARCH_DOC_ROOT`, else the git top level of the current directory, else two folders above the tool
 (`_root.py`). `schedules.py` names the local repository from the data file's `verified_repo`.
 Rendering needs `npm ci --ignore-scripts` inside the tool folder once.
 
 ## Rendering rules
 
-- **The standard (owner decision 2026-11-16): D2 in sketch mode.** It replaces the hand-drawn
+- **The standard (design decision 2026-11-16): D2 in sketch mode.** It replaces the hand-drawn
   Mermaid standard. Every diagram, internal and public, is a D2 text file rendered with
   `sketch: true` and the ELK layout (`RENDER_OPTIONS` in `render.py`), by the pinned
   `@terrastruct/d2` (WASM, run by `render_d2.mjs` in Node; no browser, no network). D2 sketches
@@ -133,8 +134,8 @@ python3 tools/arch-doc/audit.py --json /tmp/arch-doc-audit.json   # exit 0 clean
 python3 tools/arch-doc/build.py --out /tmp/spec --audit /tmp/arch-doc-audit.json
 ```
 
-- **Path-limited repositories** (the data file's `allowed_paths`, e.g. the personal-memory
-  framework, limited to `framework`): read through the GitHub git trees and blobs APIs
+- **Path-limited repositories** (the data file's `allowed_paths`, e.g. a private repository
+  limited to one folder): read through the GitHub git trees and blobs APIs
   (`gh api --hostname github.com`, with `GH_HOST` and similar overrides dropped), at one pinned
   commit, walking trees by tree SHA only: the root tree's SHA comes from `git/commits/<sha>`,
   each subtree's SHA from its parent listing, and each response's `sha` must equal the one
@@ -174,11 +175,11 @@ python3 tools/arch-doc/build.py --out /tmp/spec --audit /tmp/arch-doc-audit.json
 | Output | an error names only the configured fact path, never a link target or anything outside |
 | Known limit | a hard link made by hand in a local checkout (`--repo`, or the local default) cannot be told apart from a normal file. Git cannot store hard links, so a fresh audit is not affected |
 
-**For the hub: running it weekly.** Schedule a fresh session once a week (not set up yet) with
-this task, in a clean checkout of harness `main`:
+**Running it weekly (suggested).** Schedule a fresh agent session once a week with this task, in a
+clean checkout of the consuming repo's `main`:
 
 1. `python3 tools/arch-doc/audit.py --json <tmp>/report.json`.
-2. Exit 0: post `STATUS arch-doc audit <date>: clean` to the hub inbox. Stop.
+2. Exit 0: report `STATUS arch-doc audit <date>: clean` wherever your agents report status. Stop.
 3. Exit 1: on a branch `claude/arch-doc-drift-<date>`, update each chapter the report names, run
    `drift.py --rehash ID` for section-hash, count and list-equal facts (or fix the pattern for
    grep and exists facts), re-run the audit until clean, open a **draft** PR, and post the
@@ -187,8 +188,8 @@ this task, in a clean checkout of harness `main`:
 
 ## Build profiles
 
-The public profile writes one self-contained `report.html` (plus `meta.toml`) for the Notes host,
-in the visual language of the owner's published essays: a system-font essay column of about 68ch on
+The public profile writes one self-contained `report.html` (plus `meta.toml`) for a Notes-style publishing host,
+in the visual language of a plain essay page: a system-font essay column of about 68ch on
 plain paper, a kicker, a dek (and a byline only if the data file sets one), a table of contents, `.tbl` tables, and the figures as
 pencil sketches on squared-paper panels that break slightly wider. There is no JavaScript at all.
 The figures are the `pub-*` diagrams, rendered by `render.py` in the standard D2 sketch look (see
@@ -212,8 +213,8 @@ phone and wide screens are unchanged; the labels are left out of the reading-tim
 Figure width classes go by the natural width only (`n` up to 560px, `m` up to 700px, `w` above),
 so a tall diagram is never shrunk and its labels stay large. The public page uses industry terms
 (orchestrator, lead and worker agents, decision prompts and approval requests, routes, quality
-gates); the data file forbids the old in-house ones and allows the term "agent harness" although
-the repository name is forbidden (the allowed spellings are taken out of both the casefolded and
+gates); the data file can forbid project-specific terms and still allow a phrase such as "agent harness"
+when a word inside it is forbidden (the allowed spellings are taken out of both the casefolded and
 the exact pass).
 
 Notes compatibility (Notes standard since its theme selector, 2026-11-16): the page keys its dark
@@ -242,7 +243,7 @@ attribute value, inline SVG text and `aria-label`s included, joined with and wit
 markup can't split a word, and over `meta.toml` without its author line; any hit fails the build). Like the Notes guard, it checks what
 a reader sees: each text is read as written, after NFKC, and as rendered plain text
 (`privacy.markdown_plain`: HTML entities decoded, backslash escapes dropped, link syntax reduced to
-its text, `*`, `_`, `` ` `` and `~` markers removed), and words are matched after casefolding. So `Ni**ck**bot`, `&#36;450`,
+its text, `*`, `_`, `` ` `` and `~` markers removed), and words are matched after casefolding. So `Zo**r**bot`, `&#36;450`,
 `\$450` and `HARNESS` are all caught. The privacy lint also runs again on the rendered text of
 `body.md` and `meta.toml`.
 
@@ -252,7 +253,7 @@ its text, `*`, `_`, `` ` `` and `~` markers removed), and words are matched afte
 | a slash-joined token: a repository slug, a file path, a folder like `tools/` | `owner/name`, `docs/` |
 | a hex run of 7 or more characters with a digit in it (a commit id) | `1a2b3c4` |
 | an amount: `$`, `€`, `£` or `¥` and digits, or digits with a currency code or word, or a code before digits | `$12`, `€450`, `450 USD`, `USD 450` |
-| a forbidden word: `public.forbidden_words`, `public.forbidden_words_exact`, and every repository and organisation name in `repos` and `audit`, in any case (once with case, once casefolded); the exact spellings in `public.allowed_words_exact` (a product name that contains a repository slug) are taken out before the casefolded pass | an internal nickname, a repository name in any case |
+| a forbidden word: `public.forbidden_words`, `public.forbidden_words_exact`, and every repository and organisation name in `repos` and `audit`, in any case (once with case, once casefolded); the exact spellings in `public.allowed_words_exact` (a product name that contains a repository slug) are taken out before the casefolded pass | an internal zorname, a repository name in any case |
 
 The data file's `public.forbidden_words` include "shadow". CI builds both profiles.
 
