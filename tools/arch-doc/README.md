@@ -255,7 +255,7 @@ its text, `*`, `_`, `` ` `` and `~` markers removed), and words are matched afte
 | an amount: `$`, `€`, `£` or `¥` and digits, or digits with a currency code or word, or a code before digits | `$12`, `€450`, `450 USD`, `USD 450` |
 | a forbidden word: `public.forbidden_words`, `public.forbidden_words_exact`, and every repository and organisation name in `repos` and `audit`, in any case (once with case, once casefolded); the exact spellings in `public.allowed_words_exact` (a product name that contains a repository slug) are taken out before the casefolded pass | an internal zorname, a repository name in any case |
 
-The data file's `public.forbidden_words` include "shadow". CI builds both profiles.
+The consuming repo can set `public.forbidden_words` for its own project-specific terms. CI builds both profiles.
 
 ## Build output (internal profile)
 
