@@ -1,0 +1,9 @@
+{
+  "name": "arch-doc-render",
+  "private": true,
+  "description": "Pinned D2 (WASM build, @terrastruct/d2) used only by render.py to turn diagrams/*.d2 into SVG. Not needed in CI.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@terrastruct/d2": "0.1.33"
+  }
+}

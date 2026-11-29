@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- `tools/arch-doc`: generic architecture-spec tool (D2 sketch diagrams to sanitised SVG, fact drift checks, internal and public builds, privacy lint). Runs against the consuming repo root (`$ARCH_DOC_ROOT` or the current git top level), so it can be used from a pinned `.kit/harness` checkout; the spec and data stay in the consuming repo.
 - `tools/routing`: layered routing rules (kit defaults + local overrides + temporary overrides with an expiry date or until revoked), with a vendor rule check.
 
 ## v0.4.0
