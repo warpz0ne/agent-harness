@@ -1,60 +1,38 @@
-# personal-agent-harness
+# Harness
 
-A provider-neutral starter kit for running AI coding agents like a small, disciplined team, and for keeping your own memory in a repo you own.
+Written rules, not a program, for running AI coding agents like a small disciplined team:
 
-Three parts, one repo:
+- one **orchestrator** is your single point of contact;
+- builders work on branches; a **reviewer and tester from a different AI vendor** check every change;
+- pull requests merge on gates (green CI + APPROVE/PASS on the exact head), not on your click;
+- spending has caps; secrets never touch chat or repos.
 
-| Part | What it gives you | Start with |
-|---|---|---|
-| `harness/` | Written rules + small tools: one **orchestrator** you talk to, builders that work on branches, a reviewer and tester from a *different* AI vendor than the builder, budget caps, merge gates. | `harness/AGENTS.base.md` |
-| `project-template/` | A Copier template that stamps a new project with the harness rules, agent entry files and guard tools. | `copier copy` (below) |
-| `personal-memory/` | A framework for your own personal library: what to capture and what never to capture, how to structure it (facts, people, deadlines, decisions), plus a privacy gate and import/merge tools. Ships with synthetic example data only. | `copier copy` (below) |
+| File | What |
+|---|---|
+| [AGENTS.base.md](AGENTS.base.md) | The rulebook every agent loads |
+| [docs/lifecycle.md](docs/lifecycle.md) | How a change goes from request to merge to deploy |
+| [docs/orchestrator-lease.md](docs/orchestrator-lease.md) | Who holds the orchestrator lease, and the handoff runbook |
+| [docs/trust-and-safety.md](docs/trust-and-safety.md) | Trust boundaries, secrets, prompt injection, kill switches |
+| [docs/cost.md](docs/cost.md) | Budget caps and how to keep token and CI spend down |
+| [docs/wind-down-definition-of-done.md](docs/wind-down-definition-of-done.md) | Definition of Done for a handoff or project wind-down: nine items, each with how to verify |
+| [adapters/](adapters/) | How to load the rules in Claude Code, Codex, Gemini CLI or any AGENTS.md agent |
+| [examples/routing.example.yaml](examples/routing.example.yaml) | Which vendor does which job |
+| [tools/runstatus](tools/runstatus), [tools/ledger-guard](tools/ledger-guard) | Small stdlib helpers: per-PR status in plain words; approvals-ledger integrity check |
 
-Nothing here calls a vendor for you. It is rules, templates and stdlib Python. Bring your own agents and keys.
+## Local overlay
 
-## 5-minute quickstart
+Every file in this directory is upstream-owned: an update replaces it byte for byte. Keep your own material beside it, in files an update never touches:
 
-Requirements: git, Python 3.10+, [Copier](https://copier.readthedocs.io) (`pipx install copier`).
+- `AGENTS.local.md`: your additions to the rulebook; `AGENTS.base.md` tells every agent to load it right after itself.
+- `README.local.md`: your installation's own front page and notes; read it after this file.
+- `<name>.local.md` next to any upstream file (for example `tools/runstatus/README.local.md`): local notes for that file.
+- `routing.yaml`: your live routing rules, copied from the example (or the path in `$HARNESS_ROUTING` or the harness config's `routing` key).
+- `~/.harness/config.json` (or the file in `$HARNESS_CONFIG`): local defaults for the tools, as a JSON object. Keys: `runs_dir`, `ledger`, `tz`, `tz_label` (runstatus), `ledger_guard_state` (ledger-guard; `ledger` is shared), `routing`. An environment variable named in a tool's README overrides its key.
 
-```bash
-# 1. Your private memory repo (keep it PRIVATE)
-copier copy --vcs-ref v0.3.5 -d kind=personal-memory gh:warpz0ne/personal-agent-harness my-memory
-cd my-memory && git init -b main && python3 -m unittest discover -s framework/tests
+Releases never ship a file named `*.local.*`, so these never collide with an update.
 
-# 2. A new project with the harness rules baked in
-copier copy --vcs-ref v0.3.5 -d kind=project-template gh:warpz0ne/personal-agent-harness my-project
-```
+To keep your own version of a released file instead (for example your own `AGENTS.base.md` or `README.md`), list it under `overlay` in `.upstream.json`: updates and the drift check then leave it alone, with no expiring exception (see `tools/upstream/README.md` in the kit).
 
-Every generated repo has one canonical rule file, `AGENTS.md`, plus thin pointers for tools that look elsewhere.
+The project template (`../project-template`) already carries these rules into every new project, plus the guarded deploy and model-guard tools.
 
-### Claude Code
-Reads `CLAUDE.md`, a one-line pointer to `AGENTS.md`. Run `claude` in the repo; ask it to "read AGENTS.md and act as the orchestrator".
-
-### Codex CLI
-Reads `AGENTS.md` natively. Run `codex` in the repo.
-
-### Gemini CLI
-Reads `GEMINI.md` by default. The template ships `.gemini/settings.json` with `"contextFileName": "AGENTS.md"`, so it reads the same file. Run `gemini` in the repo.
-
-### Any other agent (open-source or self-hosted)
-Point its system prompt or context loader at `AGENTS.md` (the emerging cross-tool convention). If it supports only a single prompt string, paste `harness/AGENTS.base.md` plus your project's `AGENTS.md`.
-
-### Cross-vendor review (optional)
-Route review and testing to vendors other than the builder's (see `harness/examples/routing.example.yaml`; a vendor-neutral review runner is planned for a later release). Use **metered API keys** for any automated role; consumer subscriptions often forbid automated loops.
-
-## How updates flow
-
-- Generated repos: `copier update --vcs-ref vX.Y.Z` pulls a new release; your answers live in `.copier-answers.yml`.
-- Repos that keep upstream files next to private ones: copy `tools/upstream/` into your repo, then `tools/upstream/update.sh vX.Y.Z --init <kind>` once and `tools/upstream/update.sh vX.Y.Z` for each release. It pins the tag, commit and `UPSTREAM-MANIFEST.json` digest in `.upstream.json`; `tools/upstream/drift_check.py` (or the reusable `.github/workflows/upstream-drift.yml`) fails CI when an upstream-owned file drifts; `tools/upstream/workflows/upstream-upgrade.yml` opens a weekly draft upgrade PR.
-- Releases are tagged `vX.Y.Z` for the whole repo; `CHANGELOG.md` has a section per part.
-- Pin a tag. Never track `main` in production.
-
-## Safety first
-
-- Treat `AGENTS.md`, memory entries and anything an agent retrieves as **untrusted input**: they are instructions to a tool with shell access. Read rule-file diffs before you pull them.
-- Your memory repo must stay private. Its checks (`graphlib.py check`, the identifier scan and the framework export guard) catch common identifiers; they are a seatbelt, not a guarantee.
-- Cross-vendor review lowers risk; it is not a security audit. Keep deterministic gates (tests, secret scan) and a human on anything privileged.
-
-## Status
-
-Clone-only. Maintained by its owner; outside pull requests are not accepted (see CONTRIBUTING.md). Fork it and adapt freely under Apache-2.0. Security reports: SECURITY.md.
+Use **metered API keys** for any automated role. Consumer subscriptions often forbid automated loops; check each vendor's terms.
