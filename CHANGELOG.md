@@ -1,13 +1,33 @@
 # Changelog
 
-## Unreleased
+## v0.5.0
+The memory link is now optional and described by a contract, and routing changes are fingerprinted and logged.
+
+**Contract change:** harness_rules 1.0 introduced (`contracts.json`).
 
 ### Added
+- `contracts.json` at the repo root, with `harness_rules` set to `1.0`.
+- `tools/agents-config`: reader and validator for a project's `agents.yml` (`check` and `show`). `memory_rules` counts as false when `harness.use_ours` is false, and `memory.store` (as `owner/name`) is required when memory rules are on.
+- `docs/owner-memory-contract.md`: the harness half of the memory interface (the `agents.yml` keys, the three choices, bring-your-own store, the merge rule, handoff flush and verify, contract versions and how dependents are notified).
+- `tools/memory-flush-check`: before a handoff, sorts local notes into covered, superseded or missing against the memory store and prints only counts, line numbers and subject keys.
+- `tools/routing`: `fingerprint` (a 12-character routing revision), `ledger check` and `ledger add` (a JSONL ledger of routing changes, with the path from `--ledger`, `$HARNESS_ROUTING_LEDGER` or the config key `routing_ledger`).
 - `tools/arch-doc`: generic architecture-spec tool (D2 sketch diagrams to sanitised SVG, fact drift checks, internal and public builds, privacy lint). Runs against the consuming repo root (`$ARCH_DOC_ROOT` or the current git top level), so it can be used from a pinned `.kit/harness` checkout; the spec and data stay in the consuming repo.
 - `.github/actions/independent-review` and `.github/scripts/{independent_review,review_shadow}.py`: the cross-vendor PR review action (OpenAI reviews, Gemini tests, optional xAI fallback). The 1Password references are inputs (`op-openai-ref`, `op-gemini-ref`, optional `op-xai-ref`), and the generated-data and never-send path lists come from the caller (`summary-globs`, `never-send-globs`); the shadow trial has no default end date.
 - `tools/independent-review`: the local review runner (`run.sh`), the model-trial scripts and their README. The vault and item names come only from the environment (`REVIEW_OP_VAULT`, `REVIEW_OP_ITEM_*`); there are no defaults.
 - `tools/gh-app-token`: GitHub App private key to 1-hour installation token helper (`print`, `exec`, `check`). `owner` and `repo` come from the config file or flags; there is no default.
 - `tools/routing`: layered routing rules (kit defaults + local overrides + temporary overrides with an expiry date or until revoked), with a vendor rule check.
+
+### Changed
+- `scripts/kit_check.py` is choice-aware. When `agents.yml` exists it requires `.kit/harness` only when `harness.use_ours` is true, `.kit/template` only when `template.use_ours` is true, and `.kit/memory` only when `memory.use_our_kit` is true. It fails when a present kit's contract major differs from the one the project declares, prints a `::warning::` line when the provider's minor is newer than `contract_minor_seen`, and fails when `.copier-answers.yml` disagrees with `agents.yml`. It never prints the memory store name. Without `agents.yml` it behaves as before.
+- `AGENTS.base.md` states that the safety core is unconditional and marks the memory rules as conditional on `harness.memory_rules`. Handoff and the wind-down definition of done now call `tools/memory-flush-check` and require missing to be zero.
+- `tools/routing`: an expired temporary override now fails `check`, `show` and `fingerprint` instead of being ignored, so routing never changes silently by date. `expires: null` still means until revoked, and `overrides` still lists every entry.
+- README: submodules are added with `git submodule add -b stable` and then a tag checkout, and Dependabot bumps them when a release lands.
+
+### Migration notes for consumers
+- Add an `agents.yml` file at the project root (new projects get it from `agent-project-template`). Without it, `kit_check.py` keeps the old behaviour and requires `.kit/harness` and `.kit/template`.
+- Re-add the submodules on the stable branch: `git submodule add -b stable https://github.com/warpz0ne/agent-harness .kit/harness`, then `git -C .kit/harness checkout v0.5.0`. For an existing submodule, set `branch = stable` in `.gitmodules` and check out the tag.
+- Overlays that use `tools/routing`: remove or extend any expired temporary override (it now fails closed), choose a ledger path, and record the current revision with `routing.py ledger add --source initial --ref REF --reason "..."`. From then on, add a ledger row in the same commit as any routing change, and run `routing.py ledger check` in CI.
+- Point CI at `uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.5.0`.
 
 ### Migration notes for callers of the review action
 - The vault references are inputs now (`op-openai-ref`, `op-gemini-ref`, optional `op-xai-ref`), and per-repo path tables are inputs (`summary-globs`, `never-send-globs`; an invalid never-send entry fails the run). `shadow-until` has no default: a caller that runs the shadow must pass its end date.

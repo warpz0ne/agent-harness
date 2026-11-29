@@ -14,9 +14,18 @@ def latest_version():
     return m.group(1)
 
 
-def test_changelog_leads_with_v0_4_0_split():
+def test_changelog_leads_with_v0_5_0_optional_links():
     s = read("CHANGELOG.md")
-    assert latest_version() == "v0.4.0"
+    assert latest_version() == "v0.5.0"
+    top = s[s.index("## v0.5.0"):s.index("## v0.4.0")]
+    for x in ("Contract change", "harness_rules 1.0 introduced", "agents.yml", "stable", "routing",
+              "tools/agents-config", "tools/memory-flush-check", "owner-memory-contract", "Migration notes"):
+        assert x in top, x
+    assert read("contracts.json").strip() == '{"harness_rules": "1.0"}'
+
+
+def test_changelog_keeps_v0_4_0_split():
+    s = read("CHANGELOG.md")
     top = s[s.index("## v0.4.0"):s.index("## v0.3.5")]
     for x in ("BREAKING", "agent-project-template v1.0.0", "personal-memory-kit v1.0.0", "agent-harness",
               "project-ci.yml", "kit_check.py", "close-outside-prs", "Migration notes"):
@@ -27,7 +36,7 @@ def test_readme_pins_the_latest_release():
     v = latest_version()
     refs = re.findall(r"v\d+\.\d+\.\d+", read("README.md"))
     assert refs and set(refs) == {v}, refs
-    assert "git submodule add https://github.com/warpz0ne/agent-harness .kit/harness" in read("README.md")
+    assert "git submodule add -b stable https://github.com/warpz0ne/agent-harness .kit/harness" in read("README.md")
 
 
 def test_no_overlays_or_old_paths_in_docs():
@@ -37,7 +46,9 @@ def test_no_overlays_or_old_paths_in_docs():
         for bad in ("AGENTS.local.md", "README.local.md", "personal-agent-harness", "project-template/",
                     "personal-memory/", "tools/upstream", "publisher", "(harness/", " harness/"):
             assert bad not in s, (rel, bad)
-    assert "then your project's `AGENTS.md`" in read("AGENTS.base.md")
+    base = read("AGENTS.base.md")
+    assert "then your project's `AGENTS.md`" in base
+    assert "The safety core is unconditional" in base and "harness.memory_rules" in base
 
 
 def test_reusable_workflow_shape():

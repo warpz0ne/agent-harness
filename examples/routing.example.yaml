@@ -2,6 +2,8 @@
 # tools/routing layers it on top of this file (mappings merge deeply, lists and scalars are replaced, null deletes a key).
 # The local file is resolved from --rules, $HARNESS_ROUTING, the harness config's "routing" key, then ./routing.yaml.
 # Keep your live file in your own repo, never inside .kit/.
+# Routing changes only by a logged commit: record each change in your routing ledger (for example ops/routing-ledger.jsonl,
+# chosen through --ledger, $HARNESS_ROUTING_LEDGER or the harness config key routing_ledger) with `routing.py ledger add`.
 # Rule enforced by the harness: reviewer and tester vendors differ from the builder's.
 lanes:
   builder:  { vendor: anthropic, tool: claude-code }
@@ -14,7 +16,9 @@ budget:
   monthly_usd: 100
   daily_pace_usd: 5
   on_cap: stop_and_report
-# Temporary overrides (local file only; expires is a date, or null for "until revoked"; delete the entry to revert):
+# Temporary overrides (local file only; expires is a date, or null for "until revoked"; delete the entry to revert).
+# An expired entry fails closed: check, show and fingerprint refuse to run until the entry is removed or its expiry is
+# extended in a logged commit. Routing never changes silently by date.
 # temporary_overrides:
 #   - id: example-heavy-builder
 #     reason: "release week needs a stronger builder"

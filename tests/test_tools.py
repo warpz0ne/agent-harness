@@ -105,7 +105,8 @@ class LocalOverlay(unittest.TestCase):
         s = " ".join(self.read("docs", "orchestrator-lease.md").split())
         for x in ("renews the lease by heartbeat, indefinitely, until the owner says it is time for a handoff",
                   "only on the owner's explicit word", "No admin or forced takeover on a missing-holder or stale-job alert",
-                  "Alert the owner instead", "covered, superseded or missing", "Missing must be empty",
+                  "Alert the owner instead", "covered, superseded or missing", "Missing must be zero",
+                  "tools/memory-flush-check", "harness.memory_rules",
                   "Nothing is wiped while anything is missing"):
             self.assertIn(x, s)
         self.assertLess(s.index("**Flush.**"), s.index("**Verify.**")); self.assertLess(s.index("**Verify.**"), s.index("**Wipe.**"))
