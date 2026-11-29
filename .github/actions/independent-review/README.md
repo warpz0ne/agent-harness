@@ -2,7 +2,7 @@
 
 A composite action, [`action.yml`](action.yml), that runs the trusted review script
 [`../../scripts/independent_review.py`](../../scripts/independent_review.py) on a pull request: OpenAI reviews,
-Gemini tests, xAI is the optional fallback on a vendor limit. Details, cost controls and the local runner:
+Gemini tests, and nothing ever replaces either vendor: a missing key or a limit is a BLOCKED failure. Details, cost controls and the local runner:
 [`tools/independent-review/README.md`](../../../tools/independent-review/README.md).
 
 The rule it serves: every PR gets a reviewer and a tester from AI companies other than the builder's, and both PASS on
@@ -16,12 +16,10 @@ ask, the GOV-06 sign-off comments).
 1. Checks its inputs (fails before any 1Password read on a bad value, an empty required reference or a non-PR event).
 2. Loads the OpenAI and Gemini keys with `1password/load-secrets-action` (pinned by commit SHA), from the secret
    references you pass, as masked step outputs, never as job environment variables.
-3. If `op-xai-ref` is set, loads the optional xAI key in a separate step with `continue-on-error`: a missing item
-   leaves xAI out and does not fail the job. With `op-xai-ref` empty the step is skipped. The value is never echoed.
-4. Runs `python3 -I "$GITHUB_ACTION_PATH/../../scripts/independent_review.py"` with `set +x`. The runner downloads the
+3. Runs `python3 -I "$GITHUB_ACTION_PATH/../../scripts/independent_review.py"` with `set +x`. The runner downloads the
    whole repository at the action's ref, so the script is the one at that same ref.
-5. Passes the exit code through: 0 PASS, 1 FAIL, 3 BLOCKED (vendor quota). Any non-zero fails the job.
-6. Optional, never blocking: the review-model trial shadow (see `shadow` below).
+4. Passes the exit code through: 0 PASS, 1 FAIL, 3 BLOCKED (a vendor is missing or limited). Any non-zero fails the job.
+5. Optional, never blocking: the review-model trial shadow (see `shadow` below).
 
 ## Inputs
 
@@ -30,7 +28,6 @@ ask, the GOV-06 sign-off comments).
 | `op-service-account-token` | yes | | Token of a 1Password service account that can read the key items. Use a read-only account scoped to these items. |
 | `op-openai-ref` | yes | | 1Password secret reference of the OpenAI key, e.g. `op://<vault>/<item>/credential`. |
 | `op-gemini-ref` | yes | | 1Password secret reference of the Gemini key. |
-| `op-xai-ref` | no | empty | 1Password secret reference of the xAI key. Empty = no xAI fallback, the xAI step is skipped. |
 | `github-token` | yes | | Token the script uses to read the PR and post its comment (`secrets.GITHUB_TOKEN`). |
 | `gov06-signoff` | no | `"0"` | `"1"` also posts the `Reviewed-by-agent` / `Tested-by-agent` sign-off comments, each naming the full 40-character head sha. |
 | `builder-vendor` | no | `anthropic` | The authoring agent's company, never used for either role (`anthropic`, `openai`, `xai`, `gemini`, `google`). |
@@ -85,7 +82,6 @@ jobs:
           op-service-account-token: ${{ secrets.OP_REVIEW_SERVICE_ACCOUNT_TOKEN }}
           op-openai-ref: op://<vault>/<openai-item>/credential
           op-gemini-ref: op://<vault>/<gemini-item>/credential
-          op-xai-ref: op://<vault>/<xai-item>/credential      # optional; omit for no xAI fallback
           github-token: ${{ secrets.GITHUB_TOKEN }}
           gov06-signoff: "1"          # only for repositories that use the GOV-06 sign-off guard
           summary-globs: |
@@ -109,7 +105,7 @@ skipped `independent-review` job in such a run would satisfy the required check.
 ## One-time set-up (the repository owner)
 
 1. **1Password:** put CI-only, spend-capped review keys in a vault as items with a `credential` field, one each for
-   OpenAI and Gemini and, optionally, xAI. Not personal keys. Create a read-only service account that can read only
+   OpenAI and Gemini. Not personal keys. Create a read-only service account that can read only
    that vault.
 2. **GitHub secrets:** add the service account's token as an **Actions** secret in each calling repository, and as a
    **Dependabot** secret too (Dependabot PRs see only Dependabot secrets).

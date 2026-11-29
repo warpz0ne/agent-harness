@@ -2,21 +2,18 @@
 # Local runner for the independent review (the GitHub Actions path is the preferred one; see README).
 # Keys are read from 1Password at run time and never stored in GitHub, files or logs.
 # Usage: tools/independent-review/run.sh OWNER/REPO PR_NUMBER
-#   REVIEW_OP_VAULT (required): 1Password vault holding the three key items. No default.
+#   REVIEW_OP_VAULT (required): 1Password vault holding the two key items. No default.
 #   REVIEW_OP_ITEM_OPENAI, REVIEW_OP_ITEM_GEMINI (required): item names of the OpenAI and Gemini keys (field
 #     "credential"). No defaults.
-#   REVIEW_OP_ITEM_XAI (optional): item name of the xAI key; empty or unset = no xAI fallback.
 #   REVIEW_TOOL_REF (optional): harness commit/ref of the trusted review script; default origin/main.
 #   REVIEW_BUILDER_VENDOR (optional): the authoring agent's company, never used to review; default anthropic.
 #   REVIEW_FULL=1 (optional): skip incremental re-review and send the whole diff (see README, cost controls).
 #   REVIEW_SUMMARY_GLOBS, REVIEW_NEVER_SEND_GLOBS (optional): newline-separated lists, passed to the script as they
 #     are (see README, cost controls).
 # Exit 0 = PASS, 1 = FAIL (fix, or override per your repository's rules),
-#      0 with "PASS (shared vendor: GOV-06 sign-off withheld)" = passed, but one vendor did both roles after a
-#          limit, so no GOV-06 sign-off was posted (the caller decides),
-#      3 = BLOCKED: vendor quota (every usable vendor hit a limit; a limit first switches vendors and prints a
-#          LIMIT line; do not retry in a loop; a re-run after the cap resets sends only the parts
-#          that were not completed).
+#      3 = BLOCKED: a vendor key is missing, the builder holds a lane, or a vendor hit a limit. Nothing switches to
+#          another vendor and no sign-off is posted; do not retry in a loop; a re-run after the limit clears sends
+#          only the parts that were not completed.
 set +x                      # never trace: keys are loaded below
 set -euo pipefail
 if [ "$#" -ne 2 ]; then echo "usage: run.sh OWNER/REPO PR_NUMBER" >&2; exit 2; fi
@@ -36,7 +33,9 @@ need() {  # need VARNAME REQUIRED(1|0): print the value if it is a plain name; e
 VAULT="$(need REVIEW_OP_VAULT 1)"
 ITEM_OPENAI="$(need REVIEW_OP_ITEM_OPENAI 1)"
 ITEM_GEMINI="$(need REVIEW_OP_ITEM_GEMINI 1)"
-ITEM_XAI="$(need REVIEW_OP_ITEM_XAI 0)"
+if [ -n "${REVIEW_OP_ITEM_XAI:-}" ]; then
+  echo "REVIEW_OP_ITEM_XAI is no longer supported: there is no xAI path and no fallback vendor; unset it" >&2; exit 2
+fi
 
 # Run a trusted copy of the script from REF, never from the current (possibly PR) worktree.
 git -C "$HARNESS" fetch -q origin main
@@ -49,10 +48,8 @@ GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token 2>/dev/null || echo "${GH_TOKEN:-}
 BOT_LOGIN="${BOT_LOGIN:-$(gh api user --jq .login 2>/dev/null || echo unknown)}"
 OPENAI_API_KEY="$(op read "op://$VAULT/$ITEM_OPENAI/credential")"
 GEMINI_API_KEY="$(op read "op://$VAULT/$ITEM_GEMINI/credential")"
-# xAI is the optional fallback vendor: no item name or a failed read leaves it empty, quietly (no error text, never the value).
-XAI_API_KEY=""
-if [ -n "$ITEM_XAI" ]; then XAI_API_KEY="$(op read "op://$VAULT/$ITEM_XAI/credential" 2>/dev/null || true)"; fi
-export GITHUB_TOKEN BOT_LOGIN OPENAI_API_KEY GEMINI_API_KEY XAI_API_KEY
-# Pass the script's exit code through unchanged (0 PASS, 1 FAIL, 3 BLOCKED: vendor quota).
+# A failed read stops the script here (set -e), with op's own error text and never a key value.
+export GITHUB_TOKEN BOT_LOGIN OPENAI_API_KEY GEMINI_API_KEY
+# Pass the script's exit code through unchanged (0 PASS, 1 FAIL, 3 BLOCKED: a vendor is missing or limited).
 rc=0; python3 -I "$TOOL_DIR/independent_review.py" || rc=$?
 exit "$rc"

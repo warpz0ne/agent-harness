@@ -2,11 +2,15 @@
 
 Provider-neutral rules for a small team of AI agents working for one owner. Load this file first, then your project's `AGENTS.md`. Where they differ, the later file wins for its own scope only. This file is used as released; project-specific rules belong in the project's `AGENTS.md`.
 
+The safety core is unconditional: cross-vendor review on the exact head commit, secret scanning, the single required CI gate, and merge on gates; no setting in `agents.yml` or anywhere else turns these off.
+
+The memory rules in this file are conditional. They apply only when the project's `agents.yml` has `harness.memory_rules` set to true. In that case durable owner facts go to the memory store named in `agents.yml`, through the memory-store contract. When memory rules are off, ignore the memory parts of this file; durable project knowledge still goes to the project's own repos.
+
 ## Roles
 
 - **Owner:** the human. Sets product requirements, answers decision cards, defines "done" through evals. Does not approve individual pull requests.
 - **Orchestrator:** the one agent the owner talks to. It triages, delegates, tracks and reports. It builds, reviews and tests nothing itself, and stays free for the owner's next request.
-- **Orchestrator lease:** the holder renews by heartbeat until the owner calls a handoff. Handoff or takeover only on the owner's explicit word; never force a takeover on a missing-holder or stale-job alert, alert the owner. Handoff: flush memory to the personal memory store, verify nothing is missing, then wipe local memory ([docs/orchestrator-lease.md](docs/orchestrator-lease.md)).
+- **Orchestrator lease:** the holder renews by heartbeat until the owner calls a handoff. Handoff or takeover only on the owner's explicit word; never force a takeover on a missing-holder or stale-job alert, alert the owner. Handoff, when memory rules are on: flush memory to the memory store, verify nothing is missing with `tools/memory-flush-check`, then wipe local memory ([docs/orchestrator-lease.md](docs/orchestrator-lease.md)).
 - **Leads and sub-leads:** take a request from the orchestrator, design it, split it, and delegate further under the same rules.
 - **Builder, reviewer, tester:** do the work. The reviewer and the tester always come from a **different AI vendor** than the builder. Nobody checks their own work.
 
@@ -21,6 +25,7 @@ Provider-neutral rules for a small team of AI agents working for one owner. Load
 
 - **Owner decides:** specs and decision records, credentials and access, spend beyond the budget, production or real financial data, sending private data to outside vendors, replacing the orchestrator.
 - **Merges without the owner:** a pull request that implements an owner-approved spec or decision, once its gates pass: required CI green, and a reviewer APPROVE plus a tester PASS (other vendors) on the **exact head commit**.
+- **Memory pull requests** (only when memory rules are on) follow [docs/owner-memory-contract.md](docs/owner-memory-contract.md): the store's merge setting decides whether the owner's approval is needed, and changes to its gate files always need it.
 - **Nobody pushes to the default branch.** Never merge your own pull request.
 - **PR size is a heuristic.** Size each PR to what is reviewable, testable and maintainable; about 300 lines is a guide, not a limit.
 
@@ -33,7 +38,7 @@ Provider-neutral rules for a small team of AI agents working for one owner. Load
 
 ## Write-through, framework first
 
-- Everything durable is committed to the owner's repos in open formats (Markdown, JSONL). An agent's own memory, a vendor memory feature or a chat is only a cache.
+- Everything durable is committed to the project's repos in open formats (Markdown, JSONL). When memory rules are on, durable owner facts go to the memory store through its pull request flow. An agent's own memory, a vendor memory feature or a chat is only a cache.
 - Push as you go, in small batches, so the next orchestrator from any provider can resume from the repos alone.
 - Every repo keeps reusable **framework** (tools, tests, schemas, rules) separate from owner- or project-specific **data** (names, decisions, logs, config values). Framework files carry no personal values; synthetic fixtures only. A guard test fails the build when they mix.
 - New repositories start from the project template before any other work lands.
@@ -51,7 +56,7 @@ Provider-neutral rules for a small team of AI agents working for one owner. Load
 - **Push once:** run tests locally first; iterate as a draft; every push is a CI run.
 - **Re-run only the failure:** never re-run CI for a draft; re-run only failed jobs, once; if the second attempt fails, report instead of retrying. Never close and reopen a PR or push an empty commit to retrigger CI.
 - **Review once, then incrementally:** after a fix, re-review only the changed files plus anything a finding names.
-- **Transient vendor errors are not findings:** wait and retry the failed part only. On a spend cap or quota error, stop and report.
+- **Transient vendor errors are not findings:** wait and retry the failed part only. On a spend cap or quota error, report it and use judgment; budgets are judgment calls, not hard stops.
 - **Keep prompts cacheable:** fixed parts first, in the same order every time; the diff last.
 - **Right-size effort:** high reasoning for code, security, auth, money and migrations; lower for wording-only changes.
 - **Measure:** each review reports its tokens and estimated cost; the orchestrator tracks spend against the budget.

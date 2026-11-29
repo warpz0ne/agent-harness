@@ -1085,7 +1085,7 @@ class ReportTests(unittest.TestCase):
 class PublicLintTests(unittest.TestCase):
     def test_kinds(self):
         lint = privacy.public_lint
-        self.assertEqual(lint("HummingBay and Wingspan, deployed on demand."), [])
+        self.assertEqual(lint("Example App and Sample Tool, deployed on demand."), [])
         self.assertTrue(lint("a.json file"))
         self.assertTrue(lint("/etc/x"))
         self.assertTrue(lint("deadbeef1"))

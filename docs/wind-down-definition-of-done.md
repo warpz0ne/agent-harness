@@ -18,9 +18,12 @@ runs those checks itself (item 8).
    the owner's rules, how to build, test and deploy, known flakes, and open items.
    *Verify:* the doc exists on `main` at its path (read it from the default branch, not a local copy) and has each
    of those sections.
-4. **Personal memory flushed.** Durable owner facts and preferences learned in the project are merged to the
-   personal-memory store through its privacy gate.
-   *Verify:* the memory PR is merged on the store's `main` with the privacy-gate check green on its head.
+4. **Personal memory flushed (only when `harness.memory_rules` is true in `agents.yml`).** Durable owner facts and
+   preferences learned in the project are merged to the memory store through its privacy gate, following the store's
+   merge rule in [owner-memory-contract.md](owner-memory-contract.md). When memory rules are off, this item is
+   satisfied by item 3 alone.
+   *Verify:* the memory PR is merged on the store's `main` with the privacy-gate check green on its head, and
+   `tools/memory-flush-check` run against the store with the session's notes reports missing as zero.
 5. **Schedules handed over.** Every future-dated schedule (reminders, recurring checks, scheduled jobs) is listed
    and moved to its new owner before the old copy is cancelled. None is dropped.
    *Verify:* compare the project's schedule list before and after; every entry is running under its new owner
@@ -31,8 +34,10 @@ runs those checks itself (item 8).
    *Verify:* each temporary resource returns "not found" from its provider; each live service passes its health
    check or smoke test.
 7. **Local cache wiped last.** The session's local working memory of the owner is deleted only after items 3 and
-   4 are verified merged.
-   *Verify:* items 3 and 4 show merge commits before the wipe; the wipe is confirmed afterwards.
+   4 are verified merged. When memory rules are on, the wipe also waits for `tools/memory-flush-check` to report
+   missing as zero.
+   *Verify:* items 3 and 4 show merge commits before the wipe, the flush check shows missing as zero when memory
+   rules are on, and the wipe is confirmed afterwards.
 8. **The orchestrator verifies.** The orchestrator checks every item itself, from the sources named above, before
    declaring the project done. A lead's own report is not enough.
    *Verify:* the closing note lists each item with the evidence the orchestrator read (merge SHA, check result,

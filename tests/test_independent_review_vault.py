@@ -1,7 +1,7 @@
 """Executes tools/independent-review/run.sh with stub git/gh/op on PATH (no network, no real keys).
 
 The vault and item names come only from the environment (REVIEW_OP_VAULT, REVIEW_OP_ITEM_OPENAI,
-REVIEW_OP_ITEM_GEMINI and the optional REVIEW_OP_ITEM_XAI); none has a default. An unset or bad value exits 2 before
+REVIEW_OP_ITEM_GEMINI); none has a default. An unset or bad value exits 2 before
 any git, gh or op call. Valid values reach `op read op://<vault>/<item>/credential`. No file of the review tooling may
 hard-code a vault or an item name.
 """
@@ -48,7 +48,7 @@ def test_bad_vault_exits_2_before_any_call(tmp_path, vault):
     assert calls == []  # no git, gh or op was run
 
 
-@pytest.mark.parametrize("var", ["REVIEW_OP_ITEM_OPENAI", "REVIEW_OP_ITEM_GEMINI", "REVIEW_OP_ITEM_XAI"])
+@pytest.mark.parametrize("var", ["REVIEW_OP_ITEM_OPENAI", "REVIEW_OP_ITEM_GEMINI"])
 def test_bad_item_exits_2_before_any_call(tmp_path, var):
     p, calls = _run(tmp_path, dict(GOOD, **{var: "a/b"}))
     assert p.returncode == 2 and f"bad {var}" in p.stderr
@@ -76,17 +76,25 @@ def test_valid_names_reach_op_read(tmp_path):
     assert not any(c.startswith("python3") for c in calls)
 
 
-def test_xai_item_is_optional(tmp_path):
+def test_only_the_two_required_keys_are_read(tmp_path):
     p, calls = _run(tmp_path, GOOD, op_fails=False)
     assert p.returncode == 0, p.stderr
     ops = [c for c in calls if c.startswith("op ")]
     assert ops == ["op read op://example-vault/example-openai-item/credential",
-                   "op read op://example-vault/example-gemini-item/credential"]   # no xAI read without an item name
+                   "op read op://example-vault/example-gemini-item/credential"]
     assert any(c.startswith("python3") for c in calls)
-    (tmp_path / "x").mkdir()
-    p, calls = _run(tmp_path / "x", dict(GOOD, REVIEW_OP_ITEM_XAI="example-xai-item"), op_fails=False)
-    ops = [c for c in calls if c.startswith("op ")]
-    assert ops[-1] == "op read op://example-vault/example-xai-item/credential" and len(ops) == 3
+
+
+def test_an_xai_item_name_is_refused_loudly_before_any_call(tmp_path):
+    p, calls = _run(tmp_path, dict(GOOD, REVIEW_OP_ITEM_XAI="example-xai-item"), op_fails=False)
+    assert p.returncode == 2
+    assert "REVIEW_OP_ITEM_XAI is no longer supported" in p.stderr and "no fallback vendor" in p.stderr
+    assert calls == []
+
+
+def test_a_failed_key_read_is_not_swallowed():
+    text = RUN_SH.read_text()
+    assert "2>/dev/null || true" not in text and "XAI" not in text.replace("REVIEW_OP_ITEM_XAI", "")
 
 
 # ---- no vault or item name is hard-coded anywhere in the review tooling -----------------------------------------

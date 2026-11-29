@@ -34,22 +34,30 @@ Nothing here calls a vendor for you. It is rules, docs, small stdlib Python tool
 | [tools/runstatus](tools/runstatus), [tools/ledger-guard](tools/ledger-guard) | Small stdlib helpers: per-PR status in plain words; approvals-ledger integrity check |
 | [.github/actions/independent-review](.github/actions/independent-review/README.md), [tools/independent-review](tools/independent-review/README.md) | Cross-vendor PR review (OpenAI reviews, Gemini tests) as a composite action, plus a local runner and the model-trial tools; keys and path lists come from the caller |
 | [tools/gh-app-token](tools/gh-app-token/README.md) | GitHub App private key to a 1-hour installation token (`print`, `exec`, `check`) |
-| [scripts/kit_check.py](scripts/kit_check.py) | Fails if a kit submodule is missing or empty, so agents never run without rules |
+| [contracts.json](contracts.json) | The harness rules contract version (`harness_rules`), checked by dependents |
+| [tools/agents-config](tools/agents-config/README.md) | Reader and validator for a project's `agents.yml` (which kits and rules a project uses) |
+| [docs/owner-memory-contract.md](docs/owner-memory-contract.md) | The harness half of the memory interface: `agents.yml` keys, the three choices, the merge rule, handoff flush and verify |
+| [tools/memory-flush-check](tools/memory-flush-check/README.md) | Before a handoff, checks that local notes are covered by the memory store; prints counts and line numbers, never text |
+| [tools/routing](tools/routing/README.md) | Layered vendor routing rules, plus a routing fingerprint and ledger so routing changes only by a logged commit |
+| [scripts/kit_check.py](scripts/kit_check.py) | Fails if a kit the project chose is missing or empty, and checks contract versions, so agents never run without rules |
 | [.github/workflows/project-ci.yml](.github/workflows/project-ci.yml) | Reusable CI for projects: one job, `ci-ok` |
 
 ## Use it in a project
 
-Projects normally get the harness through [agent-project-template](https://github.com/warpz0ne/agent-project-template), which wires everything below for you. To add it by hand, pin a release tag as a git submodule:
+Projects normally get the harness through [agent-project-template](https://github.com/warpz0ne/agent-project-template), which wires everything below for you. To add it by hand, add the submodule on the `stable` branch and then check out a release tag:
 
 ```bash
-git submodule add https://github.com/warpz0ne/agent-harness .kit/harness
-git -C .kit/harness checkout v0.4.0
+git submodule add -b stable https://github.com/warpz0ne/agent-harness .kit/harness
+git -C .kit/harness checkout v0.5.0
 ```
 
+The `stable` branch moves only to release tags, and `.gitmodules` records `branch = stable`. Dependabot's `gitsubmodule` updater therefore opens a bump pull request only when a release lands.
+
+- A project describes its choices in an `agents.yml` file at its root, which the project template renders. It says whether the project uses this harness, whether it was stamped from the project template, whether it pins the memory kit, and whether the memory rules are on. Only the memory link and the overlay are optional. The safety core in `AGENTS.base.md` is always on. See [docs/owner-memory-contract.md](docs/owner-memory-contract.md) and [tools/agents-config](tools/agents-config/README.md).
 - Your project's `AGENTS.md` tells agents to load `.kit/harness/AGENTS.base.md` first, then the rest of `AGENTS.md`.
-- CI: `uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.4.0`. Inputs: `test_cmd`, `lint_cmd`, `python_version` (default 3.12), `node_version`, `require_kit` (default true). Require the one `ci-ok` status.
-- `python3 .kit/harness/scripts/kit_check.py` fails when `.kit/harness` or `.kit/template` is missing. Run it at session start and in CI.
-- Dependabot (`gitsubmodule` and `github-actions` ecosystems) opens bump PRs. Pin a tag; never track `main`.
+- CI: `uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.5.0`. Inputs: `test_cmd`, `lint_cmd`, `python_version` (default 3.12), `node_version`. The kit check, the gitleaks secret scan and the model guard always run; no input turns them off, and a check that cannot run fails the job. Require the exact status name `ci / ci-ok` when the caller job is named `ci` (GitHub shows a reusable-workflow job as `<caller job> / ci-ok`; a caller job with another name gives `<name> / ci-ok`). A project that does not use this harness renders a local job and requires the plain name `ci-ok`.
+- `python3 .kit/harness/scripts/kit_check.py` reads `agents.yml` and fails when a kit the project chose is missing, or when a kit's contract major version differs from the one the project supports. Without an `agents.yml` file it requires `.kit/harness` and `.kit/template` as before. Run it at session start and in CI.
+- Dependabot (`gitsubmodule` and `github-actions` ecosystems) opens bump PRs when a release lands. Pin a tag; never track `main`.
 - Nothing under `.kit/` is edited in place. There are no overlays and no vendored copies.
 
 ## Quickstart per agent tool
@@ -67,14 +75,14 @@ Details: [adapters/](adapters/). For cross-vendor review, route review and testi
 
 Per-installation settings live in the consuming repo or your home directory, never inside `.kit/`:
 
-- `routing.yaml` (or the path in `$HARNESS_ROUTING` or the harness config's `routing` key): your overrides, or a full rule set. `tools/routing` layers it on the kit defaults in `examples/routing.example.yaml` and supports expiring or until-revoked temporary overrides ([tools/routing](tools/routing/README.md)).
-- `~/.harness/config.json` (or the file in `$HARNESS_CONFIG`): local defaults for the tools, as a JSON object. Keys: `runs_dir`, `ledger`, `tz`, `tz_label` (runstatus), `ledger_guard_state` (ledger-guard; `ledger` is shared), `routing`. An environment variable named in a tool's README overrides its key.
+- `routing.yaml` (or the path in `$HARNESS_ROUTING` or the harness config's `routing` key): your overrides, or a full rule set. `tools/routing` layers it on the kit defaults in `examples/routing.example.yaml` and supports expiring or until-revoked temporary overrides; an expired override fails closed, and routing changes only by a logged commit ([tools/routing](tools/routing/README.md)).
+- `~/.harness/config.json` (or the file in `$HARNESS_CONFIG`): local defaults for the tools, as a JSON object. Keys: `runs_dir`, `ledger`, `tz`, `tz_label` (runstatus), `ledger_guard_state` (ledger-guard; `ledger` is shared), `routing`, `routing_ledger` (the routing revision ledger). An environment variable named in a tool's README overrides its key.
 - Project-specific rules go in the project's `AGENTS.md`.
 
 ## Sibling repos
 
 - [warpz0ne/agent-project-template](https://github.com/warpz0ne/agent-project-template): a thin Copier skeleton plus `standards/` and `tools/`, read from the `.kit/template` submodule.
-- [warpz0ne/personal-memory-kit](https://github.com/warpz0ne/personal-memory-kit): a framework for a portable, private personal memory (schema, tools, privacy gate, synthetic example data).
+- [warpz0ne/personal-memory-kit](https://github.com/warpz0ne/personal-memory-kit): a framework for a portable, private personal memory (schema, tools, privacy gate, synthetic example data). It is recommended but optional, and it stands alone: it does not need this harness, and this harness does not need it. The two meet only through the memory-store contract described in [docs/owner-memory-contract.md](docs/owner-memory-contract.md).
 
 ## Safety
 

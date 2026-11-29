@@ -9,7 +9,7 @@ audit's convention). Entries of a repo that is not given are kept as they are, s
 other checkouts) still checks its own entries.
 
 Chapter 15 (docs/architecture/chapters/15-schedules.md) gets two tables between markers:
-`<!-- schedules:assistant:begin/end -->` (orchestrator-run and hark-only jobs) and
+`<!-- schedules:assistant:begin/end -->` (orchestrator-run and provider-native jobs) and
 `<!-- schedules:actions:begin/end -->` (repo-run jobs).
 
 `--check` exits 1 when the data file or the chapter is out of date; otherwise both are rewritten in place.
