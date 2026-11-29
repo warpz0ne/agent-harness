@@ -47,7 +47,7 @@ class Render(unittest.TestCase):
     REG = {"repos": ["harness", "other"], "purposes": {},
            "jobs": [{"id": "a", "kind": "orchestrator-run", "rule": {"cron": "0 0 * * *", "tz": "America/New_York"},
                      "purpose": "Do it"},
-                    {"id": "b", "kind": "hark-only", "rule": {"note": "hourly"}, "purpose": "panel"}],
+                    {"id": "b", "kind": "provider-native", "rule": {"note": "hourly"}, "purpose": "panel"}],
            "repo_run_jobs": [{"id": "other/w", "kind": "repo-run", "repo": "other", "workflow": ".github/workflows/w.yml",
                               "rule": {"cron": "0 9 * * 1", "tz": "Etc/UTC"}, "when_et": "Mondays", "purpose": "kept"}]}
 
@@ -56,7 +56,7 @@ class Render(unittest.TestCase):
             text, reg = sch.render(self.CH, self.REG, {"harness": Path(d)})
         self.assertIn("| other | w.yml | `0 9 * * 1` | Mondays | kept |", text)
         self.assertIn("| `a` | orchestrator-run | `0 0 * * *` | Do it |", text)
-        self.assertIn("| `b` | hark-only | hourly | panel |", text)
+        self.assertIn("| `b` | provider-native | hourly | panel |", text)
         self.assertEqual([j["id"] for j in reg["repo_run_jobs"]], ["other/w"])
 
     def test_missing_markers_fail(self):

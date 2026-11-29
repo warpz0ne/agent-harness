@@ -29,7 +29,7 @@ The safety core never depends on these choices. Cross-vendor review on the exact
 
 ## Bring your own store
 
-A store that is not built with the kit must still pass the memory-store contract test. The kit publishes that test as a reusable workflow at https://github.com/warpz0ne/personal-memory-kit/blob/main/.github/workflows/store-contract.yml, and the store runs it in its own repository. The store describes itself in a `memory-store.yml` file at its root. That file names the search command, the write mode, the required checks, the merge setting and the gate paths. Agents in the consuming project reach the store only through that file.
+A store that is not built with the kit must still pass the memory-store contract test. The kit publishes that test as a reusable workflow at https://github.com/warpz0ne/personal-memory-kit/blob/v1.1.0/.github/workflows/store-contract.yml, and the store runs it in its own repository with `uses: warpz0ne/personal-memory-kit/.github/workflows/store-contract.yml@v1.1.0`. The store describes itself in a `memory-store.yml` file at its root. That file names the search command, the write mode, the required checks, the merge setting and the gate paths. Agents in the consuming project reach the store only through that file.
 
 ## The merge rule
 

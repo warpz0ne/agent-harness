@@ -55,8 +55,33 @@ def test_reusable_workflow_shape():
     s = read(".github/workflows/project-ci.yml")
     for x in ("workflow_call", "ci-ok", "timeout-minutes: 30", "contents: read", "persist-credentials: false",
               "submodules: recursive", "kit_check.py", "test_cmd", "lint_cmd", "python_version", "node_version",
-              "require_kit", "model_guard", ".kit/template/tools/model-guard/model_guard.py"):
+              "Secret scan (gitleaks)", "sha256sum --check", "fetch-depth: 0",
+              ".kit/template/tools/model-guard/model_guard.py"):
         assert x in s, x
+
+
+def test_reusable_workflow_has_no_off_switch_and_no_silent_skip():
+    s = read(".github/workflows/project-ci.yml")
+    for bad in ("require_kit", "model_guard:", "skipping", "inputs.model_guard", "continue-on-error"):
+        assert bad not in s, bad
+    assert "inputs.require" not in s
+    assert "is missing although .kit/template is pinned" in s and "exit 1" in s
+
+
+def test_reusable_workflow_usage_comment_and_readme_name_the_current_release_and_status():
+    v = latest_version()
+    refs = re.findall(r"project-ci\.yml@(v\d+\.\d+\.\d+)", read(".github/workflows/project-ci.yml"))
+    assert refs and set(refs) == {v}, refs
+    readme = read("README.md")
+    assert "`ci / ci-ok`" in readme and "plain name `ci-ok`" in readme
+
+
+import pytest
+
+
+def test_gitleaks_checksum_is_a_real_digest():
+    m = re.search(r"GITLEAKS_SHA256: '([^']*)'", read(".github/workflows/project-ci.yml"))
+    assert m and re.fullmatch(r"[0-9a-f]{64}", m.group(1))
 
 
 def test_outside_pr_closer_exempts_the_bot():

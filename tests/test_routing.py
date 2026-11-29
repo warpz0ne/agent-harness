@@ -43,7 +43,7 @@ class Routing(unittest.TestCase):
     def test_local_merge_replaces_lists_and_scalars(self):
         out = self.show({"lanes": {"reviewer": {"effort": "low"}}, "budget": {"monthly_usd": 5}, "tags": ["a"]})
         self.assertEqual(out["lanes"]["reviewer"], {"vendor": "openai", "tool": "api", "effort": "low"})
-        self.assertEqual(out["budget"], {"monthly_usd": 5, "daily_pace_usd": 5, "on_cap": "stop_and_report"})
+        self.assertEqual(out["budget"], {"monthly_usd": 5, "daily_pace_usd": 5, "on_cap": "report_and_use_judgment"})
         d = self.write("defaults.json", {"lanes": {"builder": {"vendor": "a"}, "reviewer": {"vendor": "b"}, "tester": {"vendor": "c"}}, "tags": ["x", "y"]})
         r = run("--defaults", d, "--rules", self.write("l.json", {"tags": ["z"]}), "show", "--json", env=self.nocfg)
         self.assertEqual(json.loads(r.stdout)["tags"], ["z"])
@@ -74,15 +74,26 @@ class Routing(unittest.TestCase):
 
     def test_temporary_override_states(self):
         ovs = [entry(id="active-one"),
-               entry(id="future-one", since="2026-03-01", expires="2026-04-01", set={"budget": {"monthly_usd": 2}}),
                entry(id="open-ended", since="2026-01-02", expires=None, set={"budget": {"daily_pace_usd": 9}})]
         out = self.show({"temporary_overrides": ovs})
         self.assertEqual(out["active_overrides"], ["active-one", "open-ended"])
         self.assertEqual(out["lanes"]["builder"]["effort"], "high"); self.assertEqual(out["budget"]["monthly_usd"], 100)
         self.assertEqual(out["budget"]["daily_pace_usd"], 9); self.assertNotIn("temporary_overrides", out)
-        self.assertEqual(self.show({"temporary_overrides": ovs}, today="2026-01-01")["active_overrides"], ["active-one"])
-        far = self.show({"temporary_overrides": [ovs[2]]}, today="2030-01-01")      # null never expires
+        self.assertEqual(self.show({"temporary_overrides": ovs[:1]}, today="2026-01-01")["active_overrides"], ["active-one"])
+        far = self.show({"temporary_overrides": [ovs[1]]}, today="2030-01-01")      # null never expires
         self.assertEqual(far["active_overrides"], ["open-ended"])
+
+    def test_future_since_is_rejected_so_routing_never_changes_by_date(self):
+        l = self.write("l.json", {"temporary_overrides": [entry(id="later", since="2026-03-01", expires="2026-04-01")]})
+        for cmd in (["check"], ["show"], ["fingerprint"], ["ledger", "check"]):
+            r = run("--rules", l, "--today", "2026-02-01", *cmd, env=dict(self.nocfg, HARNESS_ROUTING_LEDGER=os.path.join(self.d, "x.jsonl")))
+            self.assertEqual(r.returncode, 1, cmd)
+            self.assertIn("later", r.stderr); self.assertIn("future", r.stderr); self.assertIn("commit it on the day", r.stderr)
+            self.assertEqual(r.stdout, "")
+        ok = run("--rules", l, "--today", "2026-03-01", "check", env=self.nocfg)          # on its own day it is accepted
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        listing = run("--rules", l, "--today", "2026-02-01", "overrides", env=self.nocfg)  # listing still shows it
+        self.assertEqual(listing.returncode, 0); self.assertIn("later\tfuture", listing.stdout)
 
     def test_expired_override_fails_closed(self):
         ovs = [entry(id="active-one"), entry(id="open-ended", since="2026-01-02", expires=None)]
@@ -127,11 +138,10 @@ class Routing(unittest.TestCase):
         self.assertNotEqual(a, self.fp({"temporary_overrides": [entry(id="renamed-one")]}))
         self.assertNotEqual(a, self.fp({"temporary_overrides": [entry(set={"lanes": {"builder": {"effort": "low"}}})]}))
 
-    def test_fingerprint_changes_when_an_override_activates(self):
+    def test_fingerprint_changes_when_an_override_is_committed_not_when_a_date_passes(self):
         l = {"temporary_overrides": [entry(since="2026-01-10", expires=None)]}
-        before, after = self.fp(l, today="2026-01-09"), self.fp(l, today="2026-01-10")
-        self.assertEqual(before, self.fp({}))
-        self.assertNotEqual(before, after)
+        self.assertNotEqual(self.fp(l, today="2026-01-10"), self.fp({}))
+        self.assertEqual(self.fp(l, today="2026-01-10"), self.fp(l, today="2027-06-01"))
 
     def test_fingerprint_json(self):
         r = run("--rules", self.write("l.json", {"temporary_overrides": [entry()]}), "--today", "2026-01-05", "fingerprint", "--json", env=self.nocfg)
@@ -166,11 +176,13 @@ class Routing(unittest.TestCase):
         self.assertEqual(self.ledger("ledger", "check", local=change)[0].returncode, 0)
         self.assertEqual(self.ledger("ledger", "check")[0].returncode, 1)     # reverting is also a change
 
-    def test_ledger_activation_is_caught_by_check(self):
+    def test_adding_an_override_is_caught_by_check_and_the_passing_of_a_date_is_not(self):
         l = {"temporary_overrides": [entry(since="2026-01-10", expires=None)]}
-        self.ledger("ledger", "add", "--source", "initial", "--ref", "r", "--reason", "x", local=l, today="2026-01-09")
-        self.assertEqual(self.ledger("ledger", "check", local=l, today="2026-01-09")[0].returncode, 0)
-        self.assertEqual(self.ledger("ledger", "check", local=l, today="2026-01-10")[0].returncode, 1)
+        self.ledger("ledger", "add", "--source", "initial", "--ref", "r", "--reason", "x", local={}, today="2026-01-10")
+        self.assertEqual(self.ledger("ledger", "check", local=l, today="2026-01-10")[0].returncode, 1)   # the commit adds it
+        self.ledger("ledger", "add", "--source", "manual", "--ref", "r2", "--reason", "y", local=l, today="2026-01-10")
+        for day in ("2026-01-10", "2026-02-01", "2027-01-01"):                                           # a date never changes it
+            self.assertEqual(self.ledger("ledger", "check", local=l, today=day)[0].returncode, 0, day)
 
     def test_ledger_fails_closed_on_expiry_and_needs_a_path(self):
         l = {"temporary_overrides": [entry()]}
@@ -294,7 +306,8 @@ class Routing(unittest.TestCase):
     def test_tz_and_today(self):
         l = self.write("l.json", {"temporary_overrides": [entry(expires=None, since="2026-01-01")]})
         self.assertEqual(run("--rules", l, "--today", "2026-01-01", "check", env=self.nocfg).stdout.count("1 active"), 1)
-        self.assertIn("0 active", run("--rules", l, "--today", "2025-12-31", "check", env=self.nocfg).stdout)
+        early = run("--rules", l, "--today", "2025-12-31", "check", env=self.nocfg)       # a future since is rejected
+        self.assertEqual(early.returncode, 1); self.assertIn("future", early.stderr)
         self.assertEqual(run("--rules", l, "--today", "bad", "check", env=self.nocfg).returncode, 1)
         r = run("--rules", l, "check", env={**self.nocfg, "HARNESS_TZ": "Asia/Tokyo"}); self.assertEqual(r.returncode, 0, r.stderr)
         r = run("--rules", l, "check", env={**self.nocfg, "HARNESS_TZ": "Not/AZone"}); self.assertEqual(r.returncode, 1)

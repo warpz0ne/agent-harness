@@ -2,10 +2,9 @@
 
 Text checks only (standard library; PyYAML, when installed, also parses the file):
 - third-party actions are pinned by a full commit SHA with a `# vX` comment;
-- the 1Password references are inputs (op-openai-ref, op-gemini-ref required; op-xai-ref optional), never literals,
+- the 1Password references are inputs (op-openai-ref and op-gemini-ref, both required), never literals,
   and no vault or item name appears anywhere in the action;
-- the xAI read is optional (its own step, skipped when op-xai-ref is empty, continue-on-error) and keys go only into
-  the step that runs the review;
+- there is no xAI input, step or key and no fallback vendor, and keys go only into the step that runs the review;
 - the script path next to the action resolves to the trusted review script, and the caller lists reach the script;
 - the shadow is off by default and has no default end date.
 """
@@ -52,33 +51,29 @@ class ReviewAction(unittest.TestCase):
             self.assertTrue(m.group(1).startswith("<"), f"only a placeholder may follow op://, got {m.group(0)}")
         self.assertIn("OPENAI_API_KEY: ${{ inputs.op-openai-ref }}", self.text)
         self.assertIn("GEMINI_API_KEY: ${{ inputs.op-gemini-ref }}", self.text)
-        self.assertIn("XAI_API_KEY: ${{ inputs.op-xai-ref }}", self.text)
 
     def test_inputs_and_defaults(self):
         for name, required in (("op-service-account-token", True), ("op-openai-ref", True), ("op-gemini-ref", True),
-                               ("github-token", True), ("op-xai-ref", False)):
+                               ("github-token", True)):
             self.assertEqual("required: true" in input_block(self.text, name), required, name)
-        for name in ("op-xai-ref", "summary-globs", "never-send-globs", "shadow-until"):
+        for name in ("summary-globs", "never-send-globs", "shadow-until"):
             self.assertIn('default: ""', input_block(self.text, name), f"{name} defaults to empty")
         # a required reference is checked before any 1Password read
         self.assertIn('[ -z "$IN_OPENAI_REF" ]', self.text)
         self.assertIn('[ -z "$IN_GEMINI_REF" ]', self.text)
         self.assertLess(self.text.index("IN_OPENAI_REF\" ]"), self.text.index("1password/load-secrets-action"))
 
-    def test_xai_is_optional_and_separate(self):
+    def test_there_is_no_xai_path_and_the_required_keys_cannot_be_skipped(self):
         steps = steps_of(self.text)
-        xai = [s for s in steps if "inputs.op-xai-ref }}" in s and "1password/load-secrets-action" in s]
-        self.assertEqual(len(xai), 1)
-        self.assertIn("continue-on-error: true", xai[0])
-        self.assertIn("if: inputs.op-xai-ref != ''", xai[0], "an empty reference skips the xAI step")
-        self.assertNotIn("op-openai-ref", xai[0])
+        for gone in ("op-xai-ref", "XAI_API_KEY", "id: xai", "steps.xai"):
+            self.assertNotIn(gone, self.text)   # (xai stays valid only as a builder-vendor name)
         required = [s for s in steps if "inputs.op-openai-ref }}" in s and "1password/load-secrets-action" in s]
         self.assertEqual(len(required), 1)
         self.assertNotIn("continue-on-error", required[0], "a missing required key must fail the job")
         self.assertNotIn("if:", required[0])
 
     def test_keys_stay_out_of_the_job_environment(self):
-        self.assertEqual(self.text.count("export-env: false"), 2)
+        self.assertEqual(self.text.count("export-env: false"), 1)
         self.assertNotIn("export-env: true", self.text)
         self.assertNotIn("GITHUB_ENV", self.text)
 
@@ -96,7 +91,7 @@ class ReviewAction(unittest.TestCase):
     def test_env_names_are_the_ones_the_script_reads(self):
         script = SCRIPT.read_text()
         for name in ("PR_NUMBER", "GITHUB_TOKEN", "BOT_LOGIN", "GOV06_SIGNOFF", "REVIEW_BUILDER_VENDOR", "EVENT_ACTION",
-                     "OPENAI_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "REVIEW_OPENAI_MODEL", "REVIEW_GEMINI_MODEL",
+                     "OPENAI_API_KEY", "GEMINI_API_KEY", "REVIEW_OPENAI_MODEL", "REVIEW_GEMINI_MODEL",
                      "REVIEW_SUMMARY_GLOBS", "REVIEW_NEVER_SEND_GLOBS"):
             with self.subTest(name=name):
                 self.assertIn(name, self.text)
@@ -124,7 +119,7 @@ class ReviewAction(unittest.TestCase):
 
     def test_readme_documents_every_input_with_a_caller_example(self):
         text = README.read_text()
-        for name in ("op-service-account-token", "op-openai-ref", "op-gemini-ref", "op-xai-ref", "github-token",
+        for name in ("op-service-account-token", "op-openai-ref", "op-gemini-ref", "github-token",
                      "gov06-signoff", "builder-vendor", "review-order", "openai-model", "gemini-model", "summary-globs",
                      "never-send-globs", "shadow", "shadow-openai-model", "shadow-gemini-model", "shadow-until"):
             self.assertIn(f"`{name}`", text, name)
@@ -144,8 +139,7 @@ class ParsesAsYaml(unittest.TestCase):
         self.assertTrue(action["inputs"]["op-service-account-token"]["required"])
         self.assertTrue(action["inputs"]["op-openai-ref"]["required"])
         self.assertTrue(action["inputs"]["op-gemini-ref"]["required"])
-        self.assertFalse(action["inputs"]["op-xai-ref"]["required"])
-        self.assertEqual(action["inputs"]["op-xai-ref"]["default"], "")
+        self.assertNotIn("op-xai-ref", action["inputs"])
         self.assertEqual(action["inputs"]["gov06-signoff"]["default"], "0")
         self.assertEqual(action["inputs"]["builder-vendor"]["default"], "anthropic")
         self.assertEqual(action["inputs"]["summary-globs"]["default"], "")

@@ -131,7 +131,8 @@ def vendor_check(rules):
 
 def build(args, strict=True):
     """Returns (effective rules, all parsed temporary overrides, active ones, today).
-    With strict (the default) an expired temporary override is an error: routing never changes silently by date."""
+    With strict (the default) an expired temporary override, or one whose since date is still in the future, is an
+    error: routing never changes silently by date."""
     cfg = config()
     rules = load(args.defaults or DEFAULTS)
     lp = local_path(args.rules, cfg)
@@ -145,6 +146,11 @@ def build(args, strict=True):
             raise E("temporary override %s expired (expires %s); remove it or extend its expiry in a logged commit, "
                     "because routing never changes silently by date" % (
                         ", ".join(o["id"] for o in expired), ", ".join(str(o["expires"]) for o in expired)))
+        future = [o for o in ovs if status(o, today) == "future"]
+        if future:
+            raise E("temporary override %s has a since date in the future (since %s); commit it on the day it should "
+                    "take effect, because routing never changes by date" % (
+                        ", ".join(o["id"] for o in future), ", ".join(str(o["since"]) for o in future)))
     active = [o for o in ovs if status(o, today) == "active"]
     for o in active: rules = merge(rules, o["set"])
     rules.pop("temporary_overrides", None)

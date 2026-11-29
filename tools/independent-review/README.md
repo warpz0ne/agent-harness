@@ -1,36 +1,36 @@
 # independent-review
 
 Every PR gets an independent review: **OpenAI as reviewer, Gemini as tester** (vendors independent of the authoring
-agent). The caller merges only on PASS. When a vendor hits a limit, the run switches that role to another vendor and
-says so (see [Vendor fallback](#vendor-fallback)).
+agent). The caller merges only on PASS. Nothing ever switches vendor: when a vendor key is missing, when the
+builder's own company holds a lane, or when a vendor hits a limit, the run is BLOCKED (exit 3) and says which (see
+[Vendors and limits](#vendors-and-limits)).
 
 > **Preferred path: GitHub Actions.** A repository's `independent-review` workflow runs this same script through the
 > composite action [`.github/actions/independent-review`](../../.github/actions/independent-review/action.yml)
 > ([its README](../../.github/actions/independent-review/README.md) documents the inputs), with the vendor keys loaded
-> from 1Password at job time. `run.sh` below is the local fallback: fork PRs, the PR that first adds a caller, a
+> from 1Password at job time. `run.sh` below is the local runner: fork PRs, the PR that first adds a caller, a
 > repository not set up yet, or the Actions path being down.
 
 ```bash
 export REVIEW_OP_VAULT=<vault> REVIEW_OP_ITEM_OPENAI=<item> REVIEW_OP_ITEM_GEMINI=<item>   # required, no defaults
-tools/independent-review/run.sh <owner>/<repo> 123   # exit 0 = PASS, 1 = FAIL, 3 = BLOCKED: vendor quota
+tools/independent-review/run.sh <owner>/<repo> 123   # exit 0 = PASS, 1 = FAIL, 3 = BLOCKED: a vendor is missing or limited
 REVIEW_MAX_CHUNKS=12 tools/independent-review/run.sh <owner>/<repo> 123   # large release PRs
 GOV06_SIGNOFF=1 tools/independent-review/run.sh <owner>/<repo> 123     # repos with a GOV-06 guard: also post sign-offs
 ```
 
 **Where the keys come from.** `run.sh` reads them with `op read "op://$REVIEW_OP_VAULT/<item>/credential"`. The vault
 and item names are not in this repository: set `REVIEW_OP_VAULT`, `REVIEW_OP_ITEM_OPENAI` and
-`REVIEW_OP_ITEM_GEMINI` (all required; the run stops with a clear message when one is unset) and, for the optional xAI
-fallback, `REVIEW_OP_ITEM_XAI` (empty or unset = no xAI fallback). The xAI read is quiet: if it fails, `XAI_API_KEY`
-stays empty, no error text is printed, and xAI is simply not available as a fallback. Keys are never copied into GitHub.
+`REVIEW_OP_ITEM_GEMINI` (all required; the run stops with a clear message when one is unset). A failed key read stops
+the run with the password manager's own error text (never a key value). There is no xAI path: `run.sh` refuses to run
+when `REVIEW_OP_ITEM_XAI` is set. Keys are never copied into GitHub.
 
 **Exit codes** (run.sh passes them through unchanged):
 
 | Code | Meaning | What the caller does |
 |---|---|---|
 | 0 | PASS (or a recorded override) on the exact head | may merge (with green CI) |
-| 0 | `PASS (shared vendor: GOV-06 sign-off withheld)`: the verdict passed, but one vendor worked on both roles after a limit, so no GOV-06 sign-off was posted | the caller decides (reviewer and tester differ "where possible"). A plain re-run carries the shared vendor forward (incremental and reused runs keep the vendors of the verdicts they carry), so only `REVIEW_FULL=1`, or reaching the `REVIEW_MAX_INCREMENTAL` cap, clears the withheld sign-off; re-run with `REVIEW_FULL=1` once the other vendors are back |
 | 1 | FAIL: a blocker/major finding, malformed verdict, vendor error, unreadable file or oversize PR | fix, or re-run after a vendor error (only the failed parts are sent) |
-| 3 | BLOCKED: vendor quota. Every usable vendor for a role hit a limit (the LIMIT lines say which, ending `— no vendor left`); no other part was tried; no GOV-06 sign-off is posted | do not retry in a loop; re-run after the cap resets or the payment goes through |
+| 3 | BLOCKED. A vendor key is missing or empty, the builder's own company holds a lane (both are reported on stderr before any model call, with no PR comment), or a vendor hit a limit mid-run (the LIMIT line says which and ends `— BLOCKED, nothing switched to another vendor`; no other part was tried). No GOV-06 sign-off is posted and nothing takes the lane's place | fix the key or the builder setting, or re-run after the limit clears; do not retry in a loop |
 
 In short: exit 0 = PASS, 1 = FAIL, 3 = BLOCKED.
 
@@ -134,11 +134,11 @@ caller-supplied summary entry can summarize it).
    - Accepted limit: someone with the bot account can delete the marker comment (full review next time) or paste
      back an older record the tool signed for the same PR; that can only skip files whose patches are identical to
      ones an earlier run of this PR reviewed.
-3. **Limits switch vendors; the run stops only when none is left.** See [Vendor fallback](#vendor-fallback). When no
-   vendor is left for a role, nothing further is tried for either role, the comment says `BLOCKED: vendor quota`, no
-   GOV-06 sign-off is posted, and the exit code is 3. An override does not apply. A later re-run starts from the
-   default vendors again and resumes only the missing parts. 5xx and dropped connections keep the bounded backoff
-   (3 attempts, 5 s then 15 s).
+3. **A limit blocks the run; nothing switches vendor.** See [Vendors and limits](#vendors-and-limits). When a
+   vendor hits a limit, nothing further is tried for either role, the comment says `BLOCKED: vendor quota`, no
+   GOV-06 sign-off is posted, and the exit code is 3. An override does not apply. A later re-run, once the limit has
+   cleared, resumes only the missing parts on the same two vendors. 5xx and dropped connections keep the bounded
+   backoff (3 attempts, 5 s then 15 s).
 4. **Cacheable prompts.** Each request is: system prompt, role brief, fixed rules (the model's instructions /
    `systemInstruction`, byte-identical for every chunk and run of a role, no per-run data), then the input: the
    per-run fence marker, the PR header and the full file list (the same for every chunk of a role in a run), then the part
@@ -148,13 +148,12 @@ caller-supplied summary entry can summarize it).
    size and it bills storage by the hour.
 5. **Right-size effort.** When every changed file (old and new names) is documentation (`*.md`, or text and images
    under `docs/`) and none is security-relevant (`.github/`, `AGENTS*.md`, `CLAUDE.md`, `COMMS.md`, `SECURITY.md`,
-   ADRs, `docs/ops/`, `docs/agents/`, and any path naming auth, access, crypto, secrets, tokens, passkeys, kill
-   switch, egress, governance, privacy, CSP, permissions, Plaid or budget), both vendors use the docs levels.
+   ADRs, `docs/ops/`, `docs/agents/`, and any path naming authentication, access, cryptography, secrets,
+   tokens, credentials, payments, shutdown controls, egress, governance, privacy, content security policy,
+   permissions or budget), both vendors use the docs levels.
    Everything else keeps the normal levels.
 6. **Usage report.** Each run reads OpenAI `usage` (input, cached input, output incl. reasoning), Gemini
-   `usageMetadata` (prompt, cached content, candidates + thoughts) and xAI `usage` (`prompt_tokens`,
-   `prompt_tokens_details.cached_tokens`, `completion_tokens`; whether xAI counts reasoning tokens inside
-   `completion_tokens` is unverified), puts one part per role and vendor used with an estimated USD cost in the PR
+   `usageMetadata` (prompt, cached content, candidates + thoughts), puts one part per role and vendor used with an estimated USD cost in the PR
    comment and the signed state, and prints it to stderr. The cost is an **estimate** from the price table.
 7. **Model spend caps and levels** (unknown values fall back to the default):
 
@@ -168,10 +167,7 @@ caller-supplied summary entry can summarize it).
    | `REVIEW_DOCS_GEMINI_THINKING_LEVEL` | `low` | low, medium, high | thinking level for docs-only PRs |
    | `REVIEW_OPENAI_PRICES` | by model: `gpt-5.5` `5,0.5,30`, `gpt-6.2-sol` `2,0.2,10`; unlisted `5,0.5,30` | `in,cached,out` USD per 1M tokens | estimate only (cached assumed 10%) |
    | `REVIEW_GEMINI_PRICES` | by model: `gemini-3.1-pro-preview` `2,0.2,12`, `gemini-4-carbon` `2,0.2,10`; unlisted `2,0.2,12` | `in,cached,out` USD per 1M tokens | estimate only (as above) |
-   | `REVIEW_XAI_MODEL` | `grok-4.7` | xAI model id | Chat Completions `model` (unverified) |
-   | `REVIEW_XAI_MAX_OUTPUT_TOKENS` | 16000 | 2000..128000 | Chat Completions `max_tokens` (range unverified) |
-   | `REVIEW_XAI_PRICES` | `3,0.75,15` | `in,cached,out` USD per 1M tokens | estimate only (defaults unverified) |
-   | `REVIEW_BUILDER_VENDOR` | `anthropic` | anthropic, openai, xai, gemini (or google) | never used for either role; other values fail the run |
+   | `REVIEW_BUILDER_VENDOR` | `anthropic` | anthropic, openai, xai, gemini (or google) | the authoring agent's company; other values fail the run. `openai` or `gemini` here blocks the run, because that company holds a lane |
    | `REVIEW_MAX_INCREMENTAL` | 3 | 0..10 | incremental/resumed/reused runs in a row before a full review |
    | `REVIEW_MAX_CHUNKS` | 6 | 1..16 | review chunks per role; more fails (split the PR) |
    | `REVIEW_SUMMARY_GLOBS` | empty | newline-separated paths/globs | extra summarized data files (see above) |
@@ -180,9 +176,7 @@ caller-supplied summary entry can summarize it).
    Gemini 3.x models take `thinkingLevel` (default `high`); the legacy `thinkingBudget` is not sent (the two cannot be
    combined). A reply that stops early fails closed: OpenAI `status` other than `completed` (e.g. `incomplete`,
    reason `max_output_tokens`), or a Gemini candidate whose `finishReason` is not `STOP` (e.g. `MAX_TOKENS`, `SAFETY`),
-   or an xAI choice whose `finish_reason` is not `stop` (or no choice at all), is recorded as `ERROR: incomplete
-   reply` and the run FAILs; an empty reply has no verdict and FAILs. xAI gets no reasoning-effort field (unverified
-   whether this model accepts one).
+   is recorded as `ERROR: incomplete reply` and the run FAILs; an empty reply has no verdict and FAILs.
 
 ```bash
 REVIEW_FULL=1 tools/independent-review/run.sh <owner>/<repo> 123   # force a full review
@@ -197,7 +191,7 @@ blocking models do not change during the trial; switching is a separate decision
 - **Side-by-side shadow** ([`.github/scripts/review_shadow.py`](../../.github/scripts/review_shadow.py)): a caller
   sets the composite action's `shadow: "1"` and a `shadow-until` date. After the blocking review, whatever its result,
   the same job runs the candidate pair (`shadow-openai-model`, `shadow-gemini-model`) as a full review of the same PR,
-  through the same script's prompt and vendor calls, with no vendor fallback. It **never blocks** (continue-on-error,
+  through the same script's prompt and vendor calls, with no other vendor tried. It **never blocks** (continue-on-error,
   always exit 0), never changes the verdict and **posts nothing** to the PR. The current pair's verdict, finding
   counts, tokens and cost are read from the blocking comment's signed state line (HMAC-checked). One JSON line per
   run (labels and numbers only: verdicts, finding counts by severity, tokens, estimated cost; no diff or finding text)
@@ -224,73 +218,54 @@ blocking models do not change during the trial; switching is a separate decision
   artifacts to compare), and for the replay `REPLAY_REPO` and `REPLAY_CASES`; none has a default.
   `trial.sh replay` or `trial.sh compare` runs one half. Tests: `python3 -m pytest tests/test_review_trial.py`.
 
-## Vendor fallback
+## Vendors and limits
 
-When a provider hits a limit, switch to another provider to get the job done, and say clearly that the limit was
-hit. Usually the cause is a payment that has not gone through; for a rate limit, waiting is the fix.
+Each lane has one fixed vendor: with the default `REVIEW_ORDER=openai-first` the reviewer is OpenAI and the tester is
+Gemini; `gemini-first` only swaps the two roles. No vendor ever takes another's place. A lane that cannot run makes the
+whole run BLOCKED (exit 3), and the cause is named plainly.
 
-- **Order:** OpenAI → xAI (`https://api.x.ai/v1/chat/completions`, Bearer `XAI_API_KEY`) → Gemini. Every run starts from
-  the defaults (reviewer OpenAI, tester Gemini), because a cap may have reset. xAI is optional: with no key it is not
-  available. With `REVIEW_ORDER=gemini-first` the order is Gemini → OpenAI → xAI, reviewer Gemini and tester OpenAI.
+- **Before any model call:** the run stops, with one stderr line per problem and no PR comment, when a lane's vendor
+  key is missing or empty (`BLOCKED: the reviewer lane needs openai and its API key is missing or empty`) or when
+  a lane's vendor is the builder's own company (`REVIEW_BUILDER_VENDOR`; `BLOCKED: the tester lane needs gemini,
+  which is the builder's own company`). Nothing is replaced and nothing is sent.
+- **During the run:** a vendor limit stops the run at once, for both roles, and the PR comment says
+  `BLOCKED: vendor quota` with one line, `LIMIT: <vendor> <role> <quota|credit|rate-limit> — BLOCKED, nothing
+  switched to another vendor`. It is also printed on stderr and kept in the signed state. A resumed run keeps the
+  earlier runs' LIMIT lines (at most 20, in the signed state) and shows them under "Earlier runs". The usual cause is
+  a payment that has not gone through, or a rate limit that needs waiting; either way a person fixes it and re-runs.
 - **Classification** (`limit_kind`; fixed words only, a raw error body is never stored or printed), in this order:
   - **not a limit:** a 413, or a 429 whose body says the request is too large (e.g. "Request too large"): an
-    ordinary error, raised at once; the run FAILs as before and nothing switches. A 500 or any other code is never
-    a limit either.
-  - `credit`: HTTP 402; a 403 only when the body names credits, billing, prepayment or payment (for xAI also a
-    spending limit; xAI's out-of-credit status code is unverified).
+    ordinary error, raised at once; the run FAILs as before. A 500 or any other code is never a limit either.
+  - `credit`: HTTP 402; a 403 only when the body names credits, billing, prepayment or payment.
   - for a 429, in this exact order (first match wins):
     1. per-day wording (`per day`, `PerDay`, `RPD`, `TPD`) → `quota`. A body with both per-day and per-minute
-       wording counts as `quota`: that fails safe (switch rather than wait);
+       wording counts as `quota`;
     2. per-minute wording (`per minute`, `PerMinute`, `TPM`, `RPM`) → `rate-limit`;
     3. OpenAI `insufficient_quota` → `quota` (even though its message mentions billing);
-    4. credits, billing, prepayment or payment (e.g. Gemini depleted prepayment credits; for xAI also a spending
-       limit) → `credit`;
+    4. credits, billing, prepayment or payment (e.g. Gemini depleted prepayment credits) → `credit`;
     5. a spend cap (`spend cap`, `spending limit`) → `quota`;
     6. a Gemini `RESOURCE_EXHAUSTED` with none of the details above → `rate-limit`, even when it says "check quota"
        (Gemini's standard "Resource has been exhausted (e.g. check quota)");
     7. any other `quota` word → `quota`;
     8. anything else, or no body → `rate-limit`.
   - `rate-limit` is a limit only when it still fails after the bounded backoff (3 attempts, 5 s then 15 s); a 429
-    that recovers on retry is not a limit. Quota and credit errors are never retried.
-- **Switching:** the vendor that hit the limit is exhausted for the rest of the run, for both roles. The failed chunk,
-  and the role's remaining chunks, go to the first vendor in the order that has a key, is not exhausted and is not
-  the builder's company (`REVIEW_BUILDER_VENDOR`), preferring one the other role is not using. If the only vendor
-  left is the other role's, it is used and the LIMIT line says so. A role still on an exhausted vendor moves too.
-- **Reporting:** one line per switch, `LIMIT: <vendor> <role> <quota|credit|rate-limit> — switched to <vendor>`
-  (or `— no vendor left`), near the top of the PR comment, on stderr and in the signed state. A role moved because
-  the other role's limit exhausted its vendor says so: `LIMIT: <vendor> <role> <kind> (hit by <other role>) — …`. On a
-  stop, every role that still had parts to send gets a line. A resumed run keeps the earlier runs' LIMIT lines (at
-  most 20, in the signed state) and shows them under "Earlier runs".
-- **Start notes:** when a role starts on a vendor other than its default (no key, or the default is the builder's
-  company), the comment and stderr say `NOTE: <role> starts on <vendor> (no-key|builder)`; `none` when no vendor
-  was usable at all.
+    that recovers on retry is not a limit. Quota and credit errors are never retried. All three kinds block the run.
 - **Identity follows the real vendor:** the comment headings, the usage line, the GOV-06 sign-offs
   (`Reviewed-by-agent:` / `Tested-by-agent:`, each naming the full 40-character head sha) and the state name the
-  vendor or vendors whose replies make up each
-  role's verdict, in the order used and joined with `+` when more than one (e.g. `openai-gpt-5.5+xai-grok-4.7`).
-  A role that never had a vendor is named `none`, never its default, and gets no GOV-06 sign-off comment (the
-  main comment says FAIL). The usage
-  line lists only vendors with at least one successful call.
+  vendor whose replies make up each role's verdict. A role that produced no verdict is named `none` and gets no GOV-06
+  sign-off comment (the main comment says FAIL or BLOCKED). The usage line lists only vendors with at least one
+  successful call.
 - **Model replies are fenced:** each reply sits in the comment inside its own fenced code block whose backtick fence
   is longer than any backtick run in the reply (at least 3, the CommonMark rule), so a forged `LIMIT:`,
   `SHARED VENDOR:`, `Reviewed-by-agent:` or `VERDICT:` line in a reply renders as code, never as the tool's own line.
   The tool's own lines stay outside fences. Inside a fence `<!--` is literal and kept as it is; outside fences
   (e.g. finding lines copied into "Blocking reasons") it is still escaped.
-- **No sign-off when a vendor worked on both roles:** if any vendor appears among both the reviewer's and the
-  tester's vendors (fully or partly, e.g. reviewer `openai+xai`, tester `gemini+xai`), no GOV-06 sign-off is posted
-  for either role, and the comment and stderr say `SHARED VENDOR: <vendor(s)> worked on both reviewer and tester —
-  GOV-06 sign-off withheld — re-run with REVIEW_FULL=1 once the other vendors are back to clear it`, and the status reads `PASS (shared vendor: GOV-06 sign-off withheld)`, never a bare
-  `PASS`. The exit code is unchanged (0 on a pass): the roles differ "where possible", but a GOV-06 guard is never
-  told they were independent when they were not. The check covers every verdict carried forward: in a resumed,
-  incremental or reused run each role's vendors are those recorded with the kept results plus this run's.
-- **Builder vendor across runs:** `REVIEW_BUILDER_VENDOR` is part of the tool configuration hash, so changing it
-  forces a full review; a previous record whose vendors for either role include the current builder vendor is also
-  refused (full review), so its results are never reused, resumed or built on. A reused or resumed run
-  also names the vendors recorded with the kept results; kept completions stay valid whichever vendor produced
-  them. The xAI model, the order and the builder vendor are part of the tool configuration hash; the state HMAC key is unchanged
-  (derived from the OpenAI and Gemini keys or `REVIEW_STATE_KEY`, never the xAI key).
-- **Start-up:** a default vendor without a key, or the builder's company, is replaced by the next usable vendor in
-  the order; with none left, the role records `ERROR: API key not configured` as before.
+- **Independence guard:** with one fixed vendor per lane the two roles cannot share a vendor. If a recorded state
+  nevertheless showed one vendor on both roles, no GOV-06 sign-off would be posted and the comment would say
+  `SHARED VENDOR`. A state that names a vendor other than OpenAI or Gemini is refused (full review).
+- **Builder vendor across runs:** `REVIEW_BUILDER_VENDOR`, the vendor list and the order are part of the tool
+  configuration hash, so changing any of them forces a full review. The state HMAC key is derived from the OpenAI and
+  Gemini keys or `REVIEW_STATE_KEY`.
 - Fails on any blocker/major finding. Override (rare judgment call): label `review-override` plus a PR-description
   line `Override reason: <head sha7> <why>` from a trusted author; valid for that commit only.
 - Merge: merge **only after PASS (or a recorded override) on the exact head being merged**, plus green CI where the

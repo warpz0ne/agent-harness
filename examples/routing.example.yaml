@@ -15,7 +15,7 @@ overrides:
 budget:
   monthly_usd: 100
   daily_pace_usd: 5
-  on_cap: stop_and_report
+  on_cap: report_and_use_judgment
 # Temporary overrides (local file only; expires is a date, or null for "until revoked"; delete the entry to revert).
 # An expired entry fails closed: check, show and fingerprint refuse to run until the entry is removed or its expiry is
 # extended in a logged commit. Routing never changes silently by date.

@@ -1,14 +1,14 @@
 name: independent-review
 description: >-
-  Cross-vendor PR review in GitHub Actions: OpenAI reviews and Gemini tests (xAI is the optional fallback on a
-  vendor limit), with the trusted .github/scripts/independent_review.py from this action's own ref. Loads the
-  vendor keys from 1Password at run time through a reader service-account token the caller supplies. Never checks
-  out or runs PR code.
-  Exit codes pass through: 0 PASS, 1 FAIL, 3 BLOCKED (vendor quota); any non-zero fails the job.
+  Cross-vendor PR review in GitHub Actions: OpenAI reviews and Gemini tests, with the trusted
+  .github/scripts/independent_review.py from this action's own ref. Loads the vendor keys from 1Password at run
+  time through a reader service-account token the caller supplies. Never checks out or runs PR code. Nothing
+  switches vendor: a missing key, a limit or the builder's own company in a lane is a BLOCKED failure.
+  Exit codes pass through: 0 PASS, 1 FAIL, 3 BLOCKED (a vendor is missing or limited); any non-zero fails the job.
   Docs: README.md next to this file.
 inputs:
   op-service-account-token:
-    description: Token of a 1Password service account that can read the three key items (the caller's secret). Use a read-only account scoped to the review keys.
+    description: Token of a 1Password service account that can read the two key items (the caller's secret). Use a read-only account scoped to the review keys.
     required: true
   op-openai-ref:
     description: 1Password secret reference of the OpenAI key, for example op://<vault>/<item>/credential.
@@ -16,10 +16,6 @@ inputs:
   op-gemini-ref:
     description: 1Password secret reference of the Gemini key, for example op://<vault>/<item>/credential.
     required: true
-  op-xai-ref:
-    description: Optional 1Password secret reference of the xAI key. Empty means no xAI fallback and the xAI step is skipped.
-    required: false
-    default: ""
   github-token:
     description: Token the script uses to read the PR and post its comment (the caller's GITHUB_TOKEN).
     required: true
@@ -28,14 +24,13 @@ inputs:
     required: false
     default: "0"
   builder-vendor:
-    description: The authoring agent's company, never used for either role (anthropic, openai, xai, gemini or google).
+    description: The authoring agent's company, never used for either role (anthropic, openai, xai, gemini or google). A builder that is the reviewer's or tester's company blocks the run; no other vendor takes its place.
     required: false
     default: anthropic
   review-order:
     description: >-
       Who signs first (REVIEW_ORDER): "openai-first" (default; reviewer OpenAI, tester Gemini) or "gemini-first"
-      (reviewer Gemini, tester OpenAI; on a Gemini limit the reviewer moves to a vendor that keeps the roles at
-      different companies, xAI when available).
+      (reviewer Gemini, tester OpenAI). The order only assigns the two roles; no vendor ever replaces another.
     required: false
     default: openai-first
   openai-model:
@@ -118,20 +113,6 @@ runs:
         OPENAI_API_KEY: ${{ inputs.op-openai-ref }}
         GEMINI_API_KEY: ${{ inputs.op-gemini-ref }}
 
-    # xAI is the optional fallback vendor: skipped when no reference is given, and a missing item must not fail the
-    # job, so it is read in its own step with continue-on-error. On a failure the output stays empty and xAI is
-    # simply not available.
-    - name: Load the optional xAI key (1Password)
-      id: xai
-      if: inputs.op-xai-ref != ''
-      continue-on-error: true
-      uses: 1password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
-      with:
-        export-env: false
-      env:
-        OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-service-account-token }}
-        XAI_API_KEY: ${{ inputs.op-xai-ref }}
-
     # The script is the trusted copy in this action's own checkout (the runner downloads the whole repository at
     # the action's ref, or, for a caller that uses a local path, the base commit it checked out); never the PR's code.
     - name: Run the independent review
@@ -148,7 +129,6 @@ runs:
         EVENT_ACTION: ${{ github.event.action }}
         OPENAI_API_KEY: ${{ steps.keys.outputs.OPENAI_API_KEY }}
         GEMINI_API_KEY: ${{ steps.keys.outputs.GEMINI_API_KEY }}
-        XAI_API_KEY: ${{ steps.xai.outputs.XAI_API_KEY }}
         IN_OPENAI_MODEL: ${{ inputs.openai-model }}
         IN_GEMINI_MODEL: ${{ inputs.gemini-model }}
       run: |
@@ -160,8 +140,7 @@ runs:
         unset IN_OPENAI_MODEL IN_GEMINI_MODEL
         script="$GITHUB_ACTION_PATH/../../scripts/independent_review.py"
         if [ ! -f "$script" ] || [ -L "$script" ]; then echo "::error::review script not found next to the action"; exit 2; fi
-        if [ -z "$XAI_API_KEY" ]; then echo "independent-review: xAI fallback not available this run"; fi
-        # Pass the script's exit code through unchanged (0 PASS, 1 FAIL, 3 BLOCKED: vendor quota).
+        # Pass the script's exit code through unchanged (0 PASS, 1 FAIL, 3 BLOCKED: a vendor is missing or limited).
         rc=0; python3 -I "$script" || rc=$?
         exit "$rc"
 

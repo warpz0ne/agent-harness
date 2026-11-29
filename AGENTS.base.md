@@ -56,7 +56,7 @@ The memory rules in this file are conditional. They apply only when the project'
 - **Push once:** run tests locally first; iterate as a draft; every push is a CI run.
 - **Re-run only the failure:** never re-run CI for a draft; re-run only failed jobs, once; if the second attempt fails, report instead of retrying. Never close and reopen a PR or push an empty commit to retrigger CI.
 - **Review once, then incrementally:** after a fix, re-review only the changed files plus anything a finding names.
-- **Transient vendor errors are not findings:** wait and retry the failed part only. On a spend cap or quota error, stop and report.
+- **Transient vendor errors are not findings:** wait and retry the failed part only. On a spend cap or quota error, report it and use judgment; budgets are judgment calls, not hard stops.
 - **Keep prompts cacheable:** fixed parts first, in the same order every time; the diff last.
 - **Right-size effort:** high reasoning for code, security, auth, money and migrations; lower for wording-only changes.
 - **Measure:** each review reports its tokens and estimated cost; the orchestrator tracks spend against the budget.
