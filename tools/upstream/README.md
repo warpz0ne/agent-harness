@@ -25,7 +25,7 @@ Kinds (the upstream-owned files, at these paths in your repo):
 
 ```json
 {
-  "repo": "warpz0ne/personal-agent-harness", "tag": "v0.3.4", "commit": "<40-char sha>",
+  "repo": "warpz0ne/personal-agent-harness", "tag": "v0.3.5", "commit": "<40-char sha>",
   "manifest_sha256": "<sha256 of the release's UPSTREAM-MANIFEST.json>",
   "kind": "personal-memory", "mechanism": "vendor", "paths": ["framework/..."],
   "exceptions": [{"path": "framework/tools/x.py", "sha256": "<sha256 of your fixed file>",
@@ -74,5 +74,5 @@ CI: call the reusable workflow, or run `python3 tools/upstream/drift_check.py --
 ```yaml
 jobs:
   upstream-drift:
-    uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.3.4
+    uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.3.5
 ```

@@ -2,7 +2,7 @@
 #
 #   jobs:
 #     upstream-drift:
-#       uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.3.4
+#       uses: warpz0ne/personal-agent-harness/.github/workflows/upstream-drift.yml@v0.3.5
 #
 # It runs YOUR overlay copy of tools/upstream/drift_check.py on the caller's checkout. No secrets; read-only.
 # Vendored files must equal the pinned manifest byte for byte; Copier files must equal a fresh
