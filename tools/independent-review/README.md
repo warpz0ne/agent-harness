@@ -165,8 +165,8 @@ caller-supplied summary entry can summarize it).
    | `REVIEW_GEMINI_MAX_OUTPUT_TOKENS` | 16000 | 2000..65536 | `generationConfig.maxOutputTokens` |
    | `REVIEW_DOCS_OPENAI_EFFORT` | `low` | as `REVIEW_OPENAI_EFFORT` | effort for docs-only PRs |
    | `REVIEW_DOCS_GEMINI_THINKING_LEVEL` | `low` | low, medium, high | thinking level for docs-only PRs |
-   | `REVIEW_OPENAI_PRICES` | by model: `gpt-5.5` `5,0.5,30`, `gpt-6.2-sol` `2,0.2,10`; unlisted `5,0.5,30` | `in,cached,out` USD per 1M tokens | estimate only (cached assumed 10%) |
-   | `REVIEW_GEMINI_PRICES` | by model: `gemini-3.1-pro-preview` `2,0.2,12`, `gemini-4-carbon` `2,0.2,10`; unlisted `2,0.2,12` | `in,cached,out` USD per 1M tokens | estimate only (as above) |
+   | `REVIEW_OPENAI_PRICES` | by model: `gpt-5.5` `5,0.5,30`, `gpt-6.1-sol` `2,0.1,10`, `gpt-6.2-sol` `2,0.2,10`; unlisted `5,0.5,30` | `in,cached,out` USD per 1M tokens | estimate only (cached assumed 10% of input, except `gpt-6.1-sol` at `0.1`) |
+   | `REVIEW_GEMINI_PRICES` | by model: `gemini-3.1-pro-preview` `2,0.2,12`, `gemini-4-carbon` `4,0.4,20`, `gemini-4-argon` `4,0.4,20`; unlisted `2,0.2,12` | `in,cached,out` USD per 1M tokens | estimate only (cached assumed 10% of input) |
    | `REVIEW_BUILDER_VENDOR` | `anthropic` | anthropic, openai, xai, gemini (or google) | the authoring agent's company; other values fail the run. `openai` or `gemini` here blocks the run, because that company holds a lane |
    | `REVIEW_MAX_INCREMENTAL` | 3 | 0..10 | incremental/resumed/reused runs in a row before a full review |
    | `REVIEW_MAX_CHUNKS` | 6 | 1..16 | review chunks per role; more fails (split the PR) |

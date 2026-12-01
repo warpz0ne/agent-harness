@@ -27,7 +27,13 @@ def test_default_prices_follow_the_model(monkeypatch):
     assert cur.OAI_MODEL == "gpt-5.5" and cur.PRICES["openai"] == (5.0, 0.5, 30.0)       # list price, not 1.25/10
     assert cur.GEM_MODEL == "gemini-3.1-pro-preview" and cur.PRICES["gemini"] == (2.0, 0.2, 12.0)
     cand = sh.load_ir("gpt-6.2-sol", "gemini-4-carbon", name="t_cand")
-    assert cand.PRICES["openai"] == (2.0, 0.2, 10.0) and cand.PRICES["gemini"] == (2.0, 0.2, 10.0)
+    assert cand.PRICES["openai"] == (2.0, 0.2, 10.0) and cand.PRICES["gemini"] == (4.0, 0.4, 20.0)
+    assert cand.model_prices("gemini", "gemini-4-carbon") == (4.0, 0.4, 20.0)
+    assert cand.model_prices("gemini", "gemini-4-argon") == (4.0, 0.4, 20.0)
+    assert cand.model_prices("openai", "gpt-6.1-sol") == (2.0, 0.1, 10.0)
+    assert cand.model_prices("openai", "gpt-5.5") == (5.0, 0.5, 30.0)
+    assert cand.model_prices("openai", "gpt-6.2-sol") == (2.0, 0.2, 10.0)
+    assert cand.model_prices("gemini", "gemini-3.1-pro-preview") == (2.0, 0.2, 12.0)
     assert cand.model_prices("openai", "unlisted-model") == (5.0, 0.5, 30.0)              # unknown: priced high
 
 

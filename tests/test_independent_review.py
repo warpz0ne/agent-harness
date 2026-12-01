@@ -547,6 +547,19 @@ def test_spend_caps_defaults_and_env_parsing():
     assert ir._int("999999", 16000, 2000, 65536) == 65536
 
 
+def test_model_prices_follow_the_2026_12_01_list():
+    """Gemini 4 doubled on 2026-12-01. Defaults and the older rows stay put."""
+    assert ir.model_prices("gemini", "gemini-4-carbon") == (4.0, 0.4, 20.0)
+    assert ir.model_prices("gemini", "gemini-4-argon") == (4.0, 0.4, 20.0)
+    assert ir.model_prices("openai", "gpt-6.1-sol") == (2.0, 0.1, 10.0)
+    assert ir.model_prices("openai", "gpt-5.5") == (5.0, 0.5, 30.0)
+    assert ir.model_prices("openai", "gpt-6.2-sol") == (2.0, 0.2, 10.0)
+    assert ir.model_prices("gemini", "gemini-3.1-pro-preview") == (2.0, 0.2, 12.0)
+    assert ir.model_prices("openai", "unlisted-model") == (5.0, 0.5, 30.0)
+    assert ir.model_prices("gemini", "unlisted-model") == (2.0, 0.2, 12.0)
+    assert ir.OAI_MODEL == "gpt-5.5" and ir.GEM_MODEL == "gemini-3.1-pro-preview"
+
+
 def test_truncated_or_empty_replies_fail_closed(monkeypatch):
     monkeypatch.setattr(ir, "post", lambda u, h, b: {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
                                                      "output": [{"type": "message", "content": [{"text": "VERDICT: APPROVE\nmin"}]}]})
