@@ -288,9 +288,11 @@ EFFORT = {"openai": OAI_EFFORT, "gemini": GEM_THINKING}   # this run's levels (m
 MAX_INCREMENTAL = _int(os.environ.get("REVIEW_MAX_INCREMENTAL"), 3, 0, 10)
 # List prices in USD per 1M tokens (input, cached input, output incl. reasoning), for the ESTIMATE only.
 # Per model, so the default follows REVIEW_*_MODEL: input and output from a public model price list; cached input is
-# assumed at 10% of input (unverified). An unlisted model takes the vendor fallback.
-MODEL_PRICES = {"gpt-5.5": (5.0, 0.5, 30.0), "gpt-6.2-sol": (2.0, 0.2, 10.0),
-                "gemini-3.1-pro-preview": (2.0, 0.2, 12.0), "gemini-4-carbon": (2.0, 0.2, 10.0)}
+# assumed at 10% of input (unverified; gpt-6.1-sol is listed at 0.1). An unlisted model takes the vendor fallback.
+# Gemini 4 list prices doubled on 2026-12-01 (carbon and argon).
+MODEL_PRICES = {"gpt-5.5": (5.0, 0.5, 30.0), "gpt-6.1-sol": (2.0, 0.1, 10.0), "gpt-6.2-sol": (2.0, 0.2, 10.0),
+                "gemini-3.1-pro-preview": (2.0, 0.2, 12.0), "gemini-4-carbon": (4.0, 0.4, 20.0),
+                "gemini-4-argon": (4.0, 0.4, 20.0)}
 FALLBACK_PRICES = {"openai": (5.0, 0.5, 30.0), "gemini": (2.0, 0.2, 12.0)}
 
 
