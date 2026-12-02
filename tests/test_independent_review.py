@@ -548,7 +548,7 @@ def test_spend_caps_defaults_and_env_parsing():
 
 
 def test_model_prices_follow_the_2026_12_01_list():
-    """Gemini 4 doubled on 2026-12-01. Defaults and the older rows stay put."""
+    """Gemini 4 doubled on 2026-12-01. Defaults are gpt-6.2-sol / gemini-4-carbon; older rows and fallbacks stay."""
     assert ir.model_prices("gemini", "gemini-4-carbon") == (4.0, 0.4, 20.0)
     assert ir.model_prices("gemini", "gemini-4-argon") == (4.0, 0.4, 20.0)
     assert ir.model_prices("openai", "gpt-6.1-sol") == (2.0, 0.1, 10.0)
@@ -557,7 +557,8 @@ def test_model_prices_follow_the_2026_12_01_list():
     assert ir.model_prices("gemini", "gemini-3.1-pro-preview") == (2.0, 0.2, 12.0)
     assert ir.model_prices("openai", "unlisted-model") == (5.0, 0.5, 30.0)
     assert ir.model_prices("gemini", "unlisted-model") == (2.0, 0.2, 12.0)
-    assert ir.OAI_MODEL == "gpt-5.5" and ir.GEM_MODEL == "gemini-3.1-pro-preview"
+    assert ir.OAI_MODEL == "gpt-6.2-sol" and ir.GEM_MODEL == "gemini-4-carbon"
+    assert ir.PRICES["openai"] == (2.0, 0.2, 10.0) and ir.PRICES["gemini"] == (4.0, 0.4, 20.0)
 
 
 def test_truncated_or_empty_replies_fail_closed(monkeypatch):
@@ -1439,7 +1440,7 @@ def test_usage_totals_land_in_the_comment_the_state_and_stderr(monkeypatch, caps
                 "usageMetadata": {"promptTokenCount": 1500, "candidatesTokenCount": 50, "thoughtsTokenCount": 150}}
     monkeypatch.setattr(ir, "post", fake_post)
     _, out, _ = _drive(monkeypatch, [CODE], real_vendors=True)
-    line = "reviewer gpt-5.5: 1,200 in (1,024 cached), 300 out, 1 call(s)" if ir.OAI_MODEL == "gpt-5.5" else "reviewer "
+    line = f"reviewer {ir.OAI_MODEL}: 1,200 in (1,024 cached), 300 out, 1 call(s)"
     assert line in out[0] and "1,500 in (0 cached), 200 out" in out[0] and "(estimate)" in out[0]
     st = _read_posted_state(out[0])
     assert st["usage"]["reviewer"]["in"] == 1200 and st["usage"]["tester"]["out"] == 200 and st["usage"]["tester"]["usd"] > 0

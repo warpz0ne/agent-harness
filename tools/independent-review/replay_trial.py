@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Planted-bug replay for a review-model trial.
 
-Scores the CI review pairs, current (REVIEW_OPENAI_MODEL / REVIEW_GEMINI_MODEL, default gpt-5.5 /
-gemini-3.1-pro-preview) and candidate (REVIEW_SHADOW_*, default gpt-6.2-sol / gemini-4-carbon), on the planted-bug
+Scores the CI review pairs, current (REVIEW_OPENAI_MODEL / REVIEW_GEMINI_MODEL, default gpt-6.2-sol /
+gemini-4-carbon) and candidate (REVIEW_SHADOW_*, default gpt-6.2-sol / gemini-4-carbon), on the planted-bug
 cases of a cases file that the consuming repository supplies (--cases, or REPLAY_CASES). Each case is an old merged
 PR's diff with one known bug planted; each PR is also shown untouched once as a control. Both pairs get exactly the
 prompt the CI review sends on a full review (review_shadow.contexts), through the CI script's own vendor calls,
