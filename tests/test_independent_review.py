@@ -96,62 +96,104 @@ def test_override_only_unblocks_with_reasons_recorded():
     assert failed is False and why  # passes, but reasons are still reported
 
 
-def test_override_is_bound_to_head_sha_and_trusted_author():
-    head = "3fffb93aaaabbbbccccddddeeeeffff00001111"
-    body = "Summary\nOverride reason: 3fffb93 false positive, see thread"
-    assert ir.override_valid(body, "OWNER", head)
-    assert not ir.override_valid(body, "CONTRIBUTOR", head)
-    assert not ir.override_valid("Override reason: 1234567 old commit", "OWNER", head)
-    assert not ir.override_valid("Override reason: false positive", "OWNER", head)
-    assert not ir.override_valid("Override reason: 3fffb93", "OWNER", head)
-    assert not ir.override_valid(None, "OWNER", head)
-
-
 def _oc(body, assoc="OWNER", login="warpz0ne", typ="User", created="2026-12-02T12:00:00Z", updated=None):
-    return {"body": body, "author_association": assoc, "user": {"login": login, "type": typ},
+    return {"body": body, "author_association": assoc, "user": {"login": login, "type": typ}, "node_id": "IC_1",
             "created_at": created, "updated_at": updated or created}
 
 
+YES = lambda c: True    # GitHub's edit record says: never edited
+NO = lambda c: False    # edited, or the edit record couldn't be read
+H = "3fffb93aaaabbbbccccddddeeeeffff000011112"
+
+
+def ok(comments, head=H, never_edited=YES):
+    return ir.override_valid(head, comments, never_edited)
+
+
 def test_override_by_trusted_comment_on_bot_opened_pr():
-    head = "3fffb93aaaabbbbccccddddeeeeffff000011112"
-    bot_body = f"Override reason: {head} bot says so"            # the bot wrote the description itself
-    # (b) a bot-opened PR (author_association NONE) can never override itself through the description...
-    assert not ir.override_valid(bot_body, "NONE", head)
-    # ...nor through a comment from its own app account or any bot, even one GitHub labels as trusted
-    assert not ir.override_valid("", "NONE", head, [_oc(bot_body, "NONE", "warpz0ne-harness-bot[bot]", "Bot")])
-    assert not ir.override_valid("", "NONE", head, [_oc(bot_body, "OWNER", "warpz0ne-harness-bot[bot]", "User")])
-    assert not ir.override_valid("", "NONE", head, [_oc(bot_body, "OWNER", "some-app", "Bot")])
-    assert not ir.override_valid("", "NONE", head, [_oc(bot_body, "CONTRIBUTOR")])   # untrusted person
-    assert not ir.override_valid("", "NONE", head, [_oc(bot_body, "NONE")])
-    # (a) the owner's own unedited comment naming the full head sha passes
-    assert ir.override_valid("", "NONE", head, [_oc(f"Override reason: {head} owner accepts the gap")])
-    assert ir.override_valid("", "NONE", head, [_oc(f"Thanks\n  override REASON: {head.upper()} ok")])
+    # (a) the owner's own unedited comment naming the full head sha passes (on any PR, a bot-opened one included)
+    assert ok([_oc(f"Override reason: {H} owner accepts the gap")])
+    assert ok([_oc(f"Thanks\noverride REASON: {H.upper()} ok")])
     for assoc in ("MEMBER", "COLLABORATOR"):
-        assert ir.override_valid("", "NONE", head, [_oc(f"Override reason: {head} ok", assoc, "maintainer")])
+        assert ok([_oc(f"Override reason: {H} ok", assoc, "maintainer")])
 
 
-def test_trusted_comment_override_is_bound_to_full_head_and_unedited():
-    head = "3fffb93aaaabbbbccccddddeeeeffff000011112"
+def test_bot_can_never_override_itself():
+    # (b) comments by the app, any bot, or an untrusted person never count, whatever association GitHub shows
+    line = f"Override reason: {H} bot says so"
+    assert not ok([_oc(line, "NONE", "warpz0ne-harness-bot[bot]", "Bot")])
+    assert not ok([_oc(line, "OWNER", "warpz0ne-harness-bot[bot]", "User")])
+    assert not ok([_oc(line, "OWNER", "some-app", "Bot")])
+    assert not ok([_oc(line, "OWNER", "", "User")])
+    assert not ok([_oc(line, "CONTRIBUTOR")])
+    assert not ok([_oc(line, "NONE")])
+    # the PR description never counts any more (a bot can edit it, even on an owner-opened PR): there is no body input
+    import inspect
+    assert list(inspect.signature(ir.override_valid).parameters) == ["head_sha", "comments", "never_edited"]
+
+
+def test_override_is_bound_to_full_head_and_unedited():
     old = "1234567aaaabbbbccccddddeeeeffff000011112"
-    # (c) wrong sha, a sha prefix only, no reason, or an edited comment all fail
-    assert not ir.override_valid("", "NONE", head, [_oc(f"Override reason: {old} old head")])
-    assert not ir.override_valid("", "NONE", head, [_oc("Override reason: 3fffb93 prefix only")])
-    assert not ir.override_valid("", "NONE", head, [_oc(f"Override reason: {head}")])
-    assert not ir.override_valid("", "NONE", head, [_oc(f"Override reason: {head[:39]}x why")])
-    assert not ir.override_valid("", "NONE", head, [_oc(f"Override reason: {head}0 longer than a sha")])
-    assert not ir.override_valid("", "NONE", head, [_oc(f"Override reason: {head} ok", updated="2026-12-02T12:05:00Z")])
-    assert not ir.override_valid("", "NONE", head, [_oc(f"Override reason: {head} ok", created="")])
-    assert not ir.override_valid("", "NONE", head, [_oc(f"> quoted\nsee Override reason: {head} ok")])  # must start the line
-    assert not ir.override_valid("", "NONE", head, [{"body": f"Override reason: {head} ok"}])        # no author data
-    assert not ir.override_valid("", "NONE", head, None)
+    # (c) wrong sha, a prefix, no reason, a longer token, an edited comment (by GitHub's edit record or timestamps)
+    assert not ok([_oc(f"Override reason: {old} old head")])
+    assert not ok([_oc("Override reason: 3fffb93 prefix only")])
+    assert not ok([_oc(f"Override reason: {H}")])
+    assert not ok([_oc(f"Override reason: {H}   ")])
+    assert not ok([_oc(f"Override reason: {H[:39]}x why")])
+    assert not ok([_oc(f"Override reason: {H}0 longer than a sha")])
+    assert not ok([_oc(f"Override reason: {H}g why")])
+    assert not ok([_oc(f"Override reason: {H} ok")], never_edited=NO)
+    assert not ok([_oc(f"Override reason: {H} ok", updated="2026-12-02T12:05:00Z")])
+    assert not ok([_oc(f"Override reason: {H} ok", created="")])
+    assert not ok([{"body": f"Override reason: {H} ok"}])
+    assert not ok(None) and not ok([])
+
+
+def test_override_line_must_be_explicit_not_quoted_or_example():
+    for body in (f"> Override reason: {H} quoted",
+                 f"    Override reason: {H} indented code",
+                 f" Override reason: {H} indented",
+                 f"- Override reason: {H} list item",
+                 f"see Override reason: {H} mid-line",
+                 f"```\nOverride reason: {H} fenced\n```",
+                 f"~~~~text\nOverride reason: {H} fenced\n~~~~",
+                 f"```\nOverride reason: {H} unclosed fence",
+                 f"<!--\nOverride reason: {H} hidden\n-->",
+                 f"<!-- Override reason: {H} hidden"):
+        assert not ok([_oc(body)]), body
+    assert ok([_oc(f"```\nexample\n```\nOverride reason: {H} after a closed fence")])
+    assert ok([_oc(f"<!-- note -->\nOverride reason: {H} after a comment")])
+
+
+def test_edit_record_is_read_from_github_and_fails_closed(monkeypatch):
+    c = _oc(f"Override reason: {H} ok")
+    node = {"lastEditedAt": None, "includesCreatedEdit": False, "authorAssociation": "OWNER", "body": c["body"],
+            "author": {"__typename": "User", "login": "warpz0ne"}}
+    seen = []
+    def fake(n):
+        def g(path, method="GET", body=None):
+            seen.append((method, path, body["variables"]["id"]))
+            return {"data": {"node": n}}
+        return g
+    monkeypatch.setattr(ir, "gh", fake(node))
+    assert ir.override_valid(H, [c]) and seen == [("POST", "/graphql", "IC_1")]
+    for k, v in (("lastEditedAt", "2026-12-02T12:00:00Z"), ("includesCreatedEdit", True), ("includesCreatedEdit", None),
+                 ("authorAssociation", "NONE"), ("body", c["body"].replace("ok", "other")),
+                 ("author", {"__typename": "Bot", "login": "warpz0ne"}),
+                 ("author", {"__typename": "User", "login": "someone-else"})):
+        monkeypatch.setattr(ir, "gh", fake({**node, k: v}))
+        assert not ir.override_valid(H, [c]), (k, v)
+    monkeypatch.setattr(ir, "gh", fake(None))
+    assert not ir.override_valid(H, [c])
+    def boom(*a, **k):
+        raise ir.urllib.error.URLError("down")
+    monkeypatch.setattr(ir, "gh", boom)
+    assert not ir.override_valid(H, [c])
 
 
 def test_owner_opened_pr_override_still_works():
-    head = "3fffb93aaaabbbbccccddddeeeeffff000011112"
-    # (d) unchanged: a trusted author's description line (sha7+), and a trusted comment also works on such a PR
-    assert ir.override_valid("Override reason: 3fffb93 false positive", "OWNER", head, [])
-    assert ir.override_valid("", "OWNER", head, [_oc(f"Override reason: {head} false positive")])
-    assert not ir.override_valid("Override reason: 1234567 stale", "OWNER", head, [])
+    # (d) an owner-opened PR is overridden the same way: the owner's comment for the exact head
+    assert ok([_oc("Earlier: Override reason: abc"), _oc(f"Override reason: {H} false positive")])
 
 
 def test_negative_verdict_blocks_even_without_finding_lines():
@@ -253,6 +295,11 @@ def _run_main(monkeypatch, *, action, labels, body, replies, assoc="OWNER", comm
         if path.endswith(f"/pulls/7"): return pr
         if "/pulls/7/files" in path: return files
         if "/issues/7/comments" in path and method == "GET": return list(comments)
+        if path == "/graphql":
+            c = next(x for x in comments if x.get("node_id") == body["variables"]["id"])
+            return {"data": {"node": {"lastEditedAt": None, "includesCreatedEdit": False, "body": c["body"],
+                                      "authorAssociation": c["author_association"],
+                                      "author": {"__typename": c["user"]["type"], "login": c["user"]["login"]}}}}
         return {}
     monkeypatch.setattr(ir, "gh", fake_gh)
     monkeypatch.setattr(ir, "openai", lambda s, d: replies[0])
@@ -272,16 +319,16 @@ def test_main_pass_posts_comment(monkeypatch):
 
 
 def test_main_synchronize_clears_stale_override_and_fails(monkeypatch):
-    code, calls = _run_main(monkeypatch, action="synchronize", labels=["review-override"],
-                            body="Override reason: abcdef1 false positive",
+    code, calls = _run_main(monkeypatch, action="synchronize", labels=["review-override"], body="",
+                            comments=[_oc(f"Override reason: {'abcdef1' + '0' * 33} false positive")],
                             replies=("VERDICT: REQUEST CHANGES\nmajor | a.py:1 | x | y", "VERDICT: PASS"))
     assert ("DELETE", "/repos/o/r/issues/7/labels/review-override") in calls
     assert code == 1   # label cleared on new push, so the override no longer applies
 
 
 def test_main_override_applies_on_label_event(monkeypatch):
-    code, _ = _run_main(monkeypatch, action="labeled", labels=["review-override"],
-                        body="Override reason: abcdef1 tester claim is factually wrong",
+    code, _ = _run_main(monkeypatch, action="labeled", labels=["review-override"], body="",
+                        comments=[_oc(f"Override reason: {'abcdef1' + '0' * 33} tester claim is factually wrong")],
                         replies=("VERDICT: REQUEST CHANGES\nmajor | a.py:1 | x | y", "VERDICT: PASS"))
     assert code == 0
 
