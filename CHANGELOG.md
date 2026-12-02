@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `AGENTS.base.md`: one rule that review runs in CI where a repository can (the `independent-review` workflow, required next to the CI gate), with a manual lane sign-off only before the workflow is installed or where it cannot run at all, never in place of a failed or blocked required review.
+
 ## v0.5.0
 
 - Independent review: the pull request's head is read again after the file listing and right before anything is posted or signed; if it moved, the run stops with exit 4 and posts nothing, so a verdict always covers exactly the commit it names.
