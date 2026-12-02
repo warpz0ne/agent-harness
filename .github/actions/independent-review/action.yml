@@ -34,11 +34,11 @@ inputs:
     required: false
     default: openai-first
   openai-model:
-    description: Optional REVIEW_OPENAI_MODEL; empty keeps the script's default.
+    description: Optional REVIEW_OPENAI_MODEL; empty keeps the script's default (gpt-6.2-sol).
     required: false
     default: ""
   gemini-model:
-    description: Optional REVIEW_GEMINI_MODEL; empty keeps the script's default.
+    description: Optional REVIEW_GEMINI_MODEL; empty keeps the script's default (gemini-4-carbon).
     required: false
     default: ""
   summary-globs:

@@ -32,8 +32,8 @@ PR = int(os.environ.get("PR_NUMBER") or 0)
 GH = os.environ.get("GITHUB_TOKEN", "")
 OAI = os.environ.get("OPENAI_API_KEY", "")
 GEM = os.environ.get("GEMINI_API_KEY", "")
-OAI_MODEL = os.environ.get("REVIEW_OPENAI_MODEL", "gpt-5.5")
-GEM_MODEL = os.environ.get("REVIEW_GEMINI_MODEL", "gemini-3.1-pro-preview")
+OAI_MODEL = os.environ.get("REVIEW_OPENAI_MODEL", "gpt-6.2-sol")
+GEM_MODEL = os.environ.get("REVIEW_GEMINI_MODEL", "gemini-4-carbon")
 BOT_LOGIN = os.environ.get("BOT_LOGIN", "github-actions[bot]")   # only this author's marker comment is updated
 CHUNK = 150_000          # each model call reviews at most this many characters
 ROLES = ("reviewer", "tester")
@@ -272,9 +272,10 @@ def _prices(raw, default):
 
 
 # Model spend caps. Unknown values fall back to the default.
-# OpenAI Responses API: reasoning.effort for gpt-5.5 is one of none/low/medium/high/xhigh (default medium);
-# max_output_tokens includes reasoning tokens. Gemini 3.x: generationConfig.thinkingConfig.thinkingLevel
-# (low/medium/high, default high; not combined with the legacy thinkingBudget) and generationConfig.maxOutputTokens.
+# OpenAI Responses API: reasoning.effort for gpt-6.2-sol and gpt-5.5 is one of none/low/medium/high/xhigh
+# (default medium); max_output_tokens includes reasoning tokens. Gemini (gemini-4-carbon and 3.x):
+# generationConfig.thinkingConfig.thinkingLevel (low/medium/high, default high; not combined with the legacy
+# thinkingBudget) and generationConfig.maxOutputTokens.
 OAI_LEVELS, GEM_LEVELS = ("none", "low", "medium", "high", "xhigh"), ("low", "medium", "high")
 OAI_EFFORT = _choice(os.environ.get("REVIEW_OPENAI_EFFORT"), OAI_LEVELS, "medium")
 OAI_MAX_OUT = _int(os.environ.get("REVIEW_OPENAI_MAX_OUTPUT_TOKENS"), 16000, 2000, 128000)
