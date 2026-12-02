@@ -18,7 +18,9 @@ Caller-supplied lists (environment, newline-separated; both empty by default):
   REVIEW_SUMMARY_GLOBS    extra generated-data files to summarise instead of sending in full (exact paths or globs).
   REVIEW_NEVER_SEND_GLOBS directory prefixes (each ending in '/') whose files are never sent to an outside model.
 
-Override: label `review-override` plus a PR-description line 'Override reason: <head sha7> <why>' for the CURRENT head.
+Override: label `review-override` plus 'Override reason: <head sha> <why>' for the CURRENT head, either as a PR-description
+line (trusted PR author, sha7+) or as an unedited PR comment by a trusted person, never a bot (full 40-character sha;
+the only way to override a PR a bot opened). A bot can never override its own PR.
 Exit 0 = PASS. Exit 1 (check fails) on any blocker/major finding, a missing/malformed verdict, an API error,
 an unreadable file or a PR too large to review fully, unless the PR
 carries the `review-override` label AND a PR-description line "Override reason: <head sha7> <why>".
@@ -759,14 +761,40 @@ def own_comments(comments, login):
     return [c for c in comments if c.get("body", "").startswith(MARK) and (c.get("user") or {}).get("login") == login]
 
 
-def override_valid(body, author_association, head_sha):
-    """Override lives in the PR description (edits re-run this check): a line
-    'Override reason: <head sha7+> <why>' naming the CURRENT head, from a trusted PR author."""
-    if author_association not in TRUSTED:
+def override_valid(body, author_association, head_sha, comments=()):
+    """True when the CURRENT head carries a valid override reason (the `review-override` label is checked by the caller).
+
+    Two sources, either one is enough:
+    1. The PR description: a line 'Override reason: <head sha7+> <why>', only when the PR AUTHOR is trusted
+       (OWNER/MEMBER/COLLABORATOR); edits to the description re-run this check.
+    2. A PR conversation comment from a trusted person (`trusted_override_comment`): the way to override a pull request
+       opened by a bot (author_association NONE, e.g. the harness GitHub App), which must never be able to override
+       its own review."""
+    if author_association in TRUSTED:
+        for line in (body or "").splitlines():
+            m = re.match(r"\s*override reason:\s*([0-9a-f]{7,40})\b\s*\S", line, re.I)
+            if m and head_sha.lower().startswith(m.group(1).lower()):
+                return True
+    return any(trusted_override_comment(c, head_sha) for c in comments or ())
+
+
+def trusted_override_comment(c, head_sha):
+    """A PR conversation comment that authorizes an override of exactly this head:
+    - written by a person, not an app or bot (user.type 'User', login not ending in '[bot]'), whose author_association
+      is OWNER, MEMBER or COLLABORATOR, as GitHub reports it (a bot cannot forge who wrote a comment);
+    - never edited (updated_at == created_at): anyone with write access, bots included, can edit other people's comments,
+      so an edited comment could have been re-pointed at a new head by someone else;
+    - a line 'Override reason: <FULL 40-character head sha> <why>' (a 7-character prefix could be matched by a
+      brute-forced new commit, so the comment path needs the full sha)."""
+    user = c.get("user") or {}
+    login = str(user.get("login") or "")
+    if c.get("author_association") not in TRUSTED or user.get("type") != "User" or login.endswith("[bot]") or not login:
         return False
-    for line in (body or "").splitlines():
-        m = re.match(r"\s*override reason:\s*([0-9a-f]{7,40})\b\s*\S", line, re.I)
-        if m and head_sha.lower().startswith(m.group(1).lower()):
+    if not c.get("created_at") or c.get("updated_at") != c.get("created_at"):
+        return False
+    for line in str(c.get("body") or "").splitlines():
+        m = re.match(r"\s*override reason:\s*([0-9a-f]{40})\b\s*\S", line, re.I)
+        if m and m.group(1).lower() == head_sha.lower():
             return True
     return False
 
@@ -1302,10 +1330,14 @@ def main():
                 replies[role].append(f"ERROR: {type(e).__name__}")   # recorded; fails the check, never crashes it
             bad_names[role] |= names
     labels = {l["name"] for l in pr.get("labels", [])}
-    if "review-override" in labels and os.environ.get("EVENT_ACTION") == "synchronize":
-        gh(f"/repos/{REPO}/issues/{PR}/labels/review-override", "DELETE")   # stale override: new commits need a new one
+    # Stale override: a new push needs a new one. Only on the push's first run: a re-run of that same run (after the
+    # owner adds the label and a reason for this head) keeps the label. The reason is bound to the head sha either way.
+    if ("review-override" in labels and os.environ.get("EVENT_ACTION") == "synchronize"
+            and (os.environ.get("GITHUB_RUN_ATTEMPT") or "1") == "1"):
+        gh(f"/repos/{REPO}/issues/{PR}/labels/review-override", "DELETE")
         labels.discard("review-override")
-    override = "review-override" in labels and override_valid(pr.get("body"), pr.get("author_association"), head_sha)
+    override = "review-override" in labels and override_valid(pr.get("body"), pr.get("author_association"), head_sha,
+                                                               comments)
     failed, reasons = decide(replies, unreadable, too_big, override)
     bad_bin = [f["filename"] for f in files if unreviewable_binary(f)]
     if bad_bin:
@@ -1377,7 +1409,7 @@ def main():
             + f" · {sent}\n\n_Why: {why}; {effort_note}._\n\n_Usage: {usage_line(use)}._\n\n"
             + ("**Blocking reasons:**\n" + "\n".join(f"- {clean(gate_safe(r) if gated else r)}" for r in reasons[:30]) + "\n\n" if reasons else "")
             + f"### Reviewer ({model_of('reviewer')})\n{rv}\n\n### Tester ({model_of('tester')})\n{ts}\n\n"
-            "_Blocks on any blocker/major finding or a reviewer error. Override: add a line `Override reason: <head sha> <why>` to the PR description, then label `review-override`; valid for that commit only._")
+            "_Blocks on any blocker/major finding or a reviewer error. Override: label `review-override` plus a line `Override reason: <head sha> <why>` in the PR description (trusted PR author) or in an unedited PR comment by a trusted person naming the full head sha (needed when a bot opened the PR); valid for that commit only._")
     for l in top:
         print(l, file=sys.stderr)
     print(f"independent-review usage: {usage_line(use)}", file=sys.stderr)

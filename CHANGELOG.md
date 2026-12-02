@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Independent review: a pull request opened by a bot (such as the harness GitHub App, `author_association` `NONE`) can now be overridden, but only by a trusted person: `review-override` plus an unedited PR comment by an `OWNER`/`MEMBER`/`COLLABORATOR` user account (never an app or bot) with `Override reason: <full 40-character head sha> <why>`. Before, the override was silently ignored on bot-opened PRs. The bot still cannot override its own review (its description line and its own comments never count). A re-run of a push's run no longer removes the `review-override` label (only the push's first run does), so the owner can add the label and comment and re-run.
 - `AGENTS.base.md`: one rule that review runs in CI where a repository can (the `independent-review` workflow, required next to the CI gate), with a manual lane sign-off only before the workflow is installed or where it cannot run at all, never in place of a failed or blocked required review.
 
 ## v0.5.0

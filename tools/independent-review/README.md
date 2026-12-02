@@ -269,8 +269,14 @@ whole run BLOCKED (exit 3), and the cause is named plainly.
 - **Builder vendor across runs:** `REVIEW_BUILDER_VENDOR`, the vendor list and the order are part of the tool
   configuration hash, so changing any of them forces a full review. The state HMAC key is derived from the OpenAI and
   Gemini keys or `REVIEW_STATE_KEY`.
-- Fails on any blocker/major finding. Override (rare judgment call): label `review-override` plus a PR-description
-  line `Override reason: <head sha7> <why>` from a trusted author; valid for that commit only.
+- Fails on any blocker/major finding. Override (rare judgment call): label `review-override` plus
+  `Override reason: <head sha> <why>` naming the current head, valid for that commit only, from one of two places:
+  - a PR-description line (sha7 or longer) when the PR author is trusted (`OWNER`/`MEMBER`/`COLLABORATOR`);
+  - a PR conversation comment by a trusted person (never an app or bot account), naming the FULL 40-character head
+    sha and never edited after posting. This is the only way to override a PR opened by a bot (such as the harness
+    GitHub App, `author_association` `NONE`): a bot can add the label and write the description, so neither counts on
+    its own, and it can never override its own review. A push's first run removes the label; re-running that run
+    after adding the label and the comment keeps it.
 - Merge: merge **only after PASS (or a recorded override) on the exact head being merged**, plus green CI where the
   repository has CI.
 - Tests: `python3 -m pytest tests/test_independent_review.py`.
