@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Independent review, override: `review-override` now needs an unedited PR comment by a trusted person (`OWNER`/`MEMBER`/`COLLABORATOR` user account, never an app or bot; edit state read from GitHub's GraphQL edit record) whose first line is `Override reason: <full 40-character head sha> <why>` (a dedicated comment; nothing later in a comment counts). This makes PRs opened by a bot (such as the harness GitHub App, `author_association` `NONE`) overridable by the owner, where the override was silently ignored before, while the bot can never override itself. **Breaking:** the PR-description line no longer counts (any write-capable account, a bot included, can edit a description); post the line as a comment instead. A re-run of a push's run no longer removes the `review-override` label (only the push's first run does).
 - `AGENTS.base.md`: one rule that review runs in CI where a repository can (the `independent-review` workflow, required next to the CI gate), with a manual lane sign-off only before the workflow is installed or where it cannot run at all, never in place of a failed or blocked required review.
 
 ## v0.5.0

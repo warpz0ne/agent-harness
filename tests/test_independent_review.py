@@ -96,15 +96,112 @@ def test_override_only_unblocks_with_reasons_recorded():
     assert failed is False and why  # passes, but reasons are still reported
 
 
-def test_override_is_bound_to_head_sha_and_trusted_author():
-    head = "3fffb93aaaabbbbccccddddeeeeffff00001111"
-    body = "Summary\nOverride reason: 3fffb93 false positive, see thread"
-    assert ir.override_valid(body, "OWNER", head)
-    assert not ir.override_valid(body, "CONTRIBUTOR", head)
-    assert not ir.override_valid("Override reason: 1234567 old commit", "OWNER", head)
-    assert not ir.override_valid("Override reason: false positive", "OWNER", head)
-    assert not ir.override_valid("Override reason: 3fffb93", "OWNER", head)
-    assert not ir.override_valid(None, "OWNER", head)
+def _oc(body, assoc="OWNER", login="warpz0ne", typ="User", created="2026-12-02T12:00:00Z", updated=None):
+    return {"body": body, "author_association": assoc, "user": {"login": login, "type": typ}, "node_id": "IC_1",
+            "created_at": created, "updated_at": updated or created}
+
+
+YES = lambda c: True    # GitHub's edit record says: never edited
+NO = lambda c: False    # edited, or the edit record couldn't be read
+H = "3fffb93aaaabbbbccccddddeeeeffff000011112"
+
+
+def ok(comments, head=H, never_edited=YES):
+    return ir.override_valid(head, comments, never_edited)
+
+
+def test_override_by_trusted_comment_on_bot_opened_pr():
+    # (a) the owner's own unedited comment naming the full head sha passes (on any PR, a bot-opened one included)
+    assert ok([_oc(f"Override reason: {H} owner accepts the gap")])
+    assert ok([_oc(f"override REASON: {H.upper()} ok\nmore text")])
+    assert not ok([_oc(f"Thanks\nOverride reason: {H} ok")])            # only the first line counts
+    for assoc in ("MEMBER", "COLLABORATOR"):
+        assert ok([_oc(f"Override reason: {H} ok", assoc, "maintainer")])
+
+
+def test_bot_can_never_override_itself():
+    # (b) comments by the app, any bot, or an untrusted person never count, whatever association GitHub shows
+    line = f"Override reason: {H} bot says so"
+    assert not ok([_oc(line, "NONE", "warpz0ne-harness-bot[bot]", "Bot")])
+    assert not ok([_oc(line, "OWNER", "warpz0ne-harness-bot[bot]", "User")])
+    assert not ok([_oc(line, "OWNER", "some-app", "Bot")])
+    assert not ok([_oc(line, "OWNER", "", "User")])
+    assert not ok([_oc(line, "CONTRIBUTOR")])
+    assert not ok([_oc(line, "NONE")])
+    # the PR description never counts any more (a bot can edit it, even on an owner-opened PR): there is no body input
+    import inspect
+    assert list(inspect.signature(ir.override_valid).parameters) == ["head_sha", "comments", "never_edited"]
+
+
+def test_override_is_bound_to_full_head_and_unedited():
+    old = "1234567aaaabbbbccccddddeeeeffff000011112"
+    # (c) wrong sha, a prefix, no reason, a longer token, an edited comment (by GitHub's edit record or timestamps)
+    assert not ok([_oc(f"Override reason: {old} old head")])
+    assert not ok([_oc("Override reason: 3fffb93 prefix only")])
+    assert not ok([_oc(f"Override reason: {H}")])
+    assert not ok([_oc(f"Override reason: {H}   ")])
+    assert not ok([_oc(f"Override reason: {H[:39]}x why")])
+    assert not ok([_oc(f"Override reason: {H}0 longer than a sha")])
+    assert not ok([_oc(f"Override reason: {H}g why")])
+    assert not ok([_oc(f"Override reason: {H} ok")], never_edited=NO)
+    assert not ok([_oc(f"Override reason: {H} ok", updated="2026-12-02T12:05:00Z")])
+    assert not ok([_oc(f"Override reason: {H} ok", created="")])
+    assert not ok([{"body": f"Override reason: {H} ok"}])
+    assert not ok(None) and not ok([])
+
+
+def test_override_line_must_be_the_comments_first_line():
+    for body in (f"> Override reason: {H} quoted",
+                 f"    Override reason: {H} indented code",
+                 f" Override reason: {H} indented",
+                 f"- Override reason: {H} list item",
+                 f"see Override reason: {H} mid-line",
+                 f"```\nOverride reason: {H} fenced\n```",
+                 f"<!--\nOverride reason: {H} hidden\n-->",
+                 f"<!-- x -->Override reason: {H} after html",
+                 f"<blockquote>\nOverride reason: {H} html quote",
+                 f"> quote\nOverride reason: {H} lazy continuation",
+                 f"\nOverride reason: {H} blank first line"):
+        assert not ok([_oc(body)]), body
+    assert ok([_oc(f"Override reason: {H} why\r\nsecond line")])
+
+
+def test_edit_record_is_read_from_github_and_fails_closed(monkeypatch):
+    c = _oc(f"Override reason: {H} ok")
+    node = {"lastEditedAt": None, "includesCreatedEdit": False, "authorAssociation": "OWNER", "body": c["body"],
+            "author": {"__typename": "User", "login": "warpz0ne"}}
+    seen = []
+    def fake(n):
+        def g(path, method="GET", body=None):
+            seen.append((method, path, body["variables"]["id"]))
+            return {"data": {"node": n}}
+        return g
+    monkeypatch.setattr(ir, "gh", fake(node))
+    assert ir.override_valid(H, [c]) and seen == [("POST", "/graphql", "IC_1")]
+    for k, v in (("lastEditedAt", "2026-12-02T12:00:00Z"), ("includesCreatedEdit", True), ("includesCreatedEdit", None),
+                 ("authorAssociation", "NONE"), ("body", c["body"].replace("ok", "other")),
+                 ("author", {"__typename": "Bot", "login": "warpz0ne"}),
+                 ("author", {"__typename": "User", "login": "someone-else"})):
+        monkeypatch.setattr(ir, "gh", fake({**node, k: v}))
+        assert not ir.override_valid(H, [c]), (k, v)
+    monkeypatch.setattr(ir, "gh", fake(None))
+    assert not ir.override_valid(H, [c])
+    for k in ("lastEditedAt", "includesCreatedEdit"):                 # a missing field is not "never edited"
+        monkeypatch.setattr(ir, "gh", fake({x: y for x, y in node.items() if x != k}))
+        assert not ir.override_valid(H, [c]), k
+    monkeypatch.setattr(ir, "gh", lambda *a, **k: {"data": {"node": node}, "errors": [{"message": "x"}]})
+    assert not ir.override_valid(H, [c])                                # any GraphQL error fails closed
+    monkeypatch.setattr(ir, "gh", lambda *a, **k: [node])
+    assert not ir.override_valid(H, [c])
+    def boom(*a, **k):
+        raise ir.urllib.error.URLError("down")
+    monkeypatch.setattr(ir, "gh", boom)
+    assert not ir.override_valid(H, [c])
+
+
+def test_owner_opened_pr_override_still_works():
+    # (d) an owner-opened PR is overridden the same way: the owner's comment for the exact head
+    assert ok([_oc("Earlier: Override reason: abc"), _oc(f"Override reason: {H} false positive")])
 
 
 def test_negative_verdict_blocks_even_without_finding_lines():
@@ -194,18 +291,23 @@ def test_collect_skips_media_and_falls_back_for_missing_patches():
     assert "-print(1)" in big and "+print(2)" in big                       # real diff, not just head content
 
 
-def _run_main(monkeypatch, *, action, labels, body, replies):
+def _run_main(monkeypatch, *, action, labels, body, replies, assoc="OWNER", comments=(), attempt="1"):
     """Drive main() with fake GitHub + vendor calls; returns (exit code, recorded gh calls)."""
     head = "abcdef1" + "0" * 33
     calls = []
-    pr = {"title": "t", "body": body, "author_association": "OWNER", "labels": [{"name": l} for l in labels],
+    pr = {"title": "t", "body": body, "author_association": assoc, "labels": [{"name": l} for l in labels],
           "head": {"sha": head}, "base": {"sha": "b" * 40}}
     files = [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "+x"}]
     def fake_gh(path, method="GET", body=None):
         calls.append((method, path))
         if path.endswith(f"/pulls/7"): return pr
         if "/pulls/7/files" in path: return files
-        if "/issues/7/comments" in path and method == "GET": return []
+        if "/issues/7/comments" in path and method == "GET": return list(comments)
+        if path == "/graphql":
+            c = next(x for x in comments if x.get("node_id") == body["variables"]["id"])
+            return {"data": {"node": {"lastEditedAt": None, "includesCreatedEdit": False, "body": c["body"],
+                                      "authorAssociation": c["author_association"],
+                                      "author": {"__typename": c["user"]["type"], "login": c["user"]["login"]}}}}
         return {}
     monkeypatch.setattr(ir, "gh", fake_gh)
     monkeypatch.setattr(ir, "openai", lambda s, d: replies[0])
@@ -213,6 +315,7 @@ def _run_main(monkeypatch, *, action, labels, body, replies):
     for k, v in (("REPO", "o/r"), ("PR", 7), ("GH", "t"), ("OAI", "k"), ("GEM", "k")):
         monkeypatch.setattr(ir, k, v)
     monkeypatch.setenv("EVENT_ACTION", action)
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", attempt)
     with pytest.raises(SystemExit) as e:
         ir.main()
     return e.value.code, calls
@@ -224,18 +327,51 @@ def test_main_pass_posts_comment(monkeypatch):
 
 
 def test_main_synchronize_clears_stale_override_and_fails(monkeypatch):
-    code, calls = _run_main(monkeypatch, action="synchronize", labels=["review-override"],
-                            body="Override reason: abcdef1 false positive",
+    code, calls = _run_main(monkeypatch, action="synchronize", labels=["review-override"], body="",
+                            comments=[_oc(f"Override reason: {'abcdef1' + '0' * 33} false positive")],
                             replies=("VERDICT: REQUEST CHANGES\nmajor | a.py:1 | x | y", "VERDICT: PASS"))
     assert ("DELETE", "/repos/o/r/issues/7/labels/review-override") in calls
     assert code == 1   # label cleared on new push, so the override no longer applies
 
 
 def test_main_override_applies_on_label_event(monkeypatch):
-    code, _ = _run_main(monkeypatch, action="labeled", labels=["review-override"],
-                        body="Override reason: abcdef1 tester claim is factually wrong",
+    code, _ = _run_main(monkeypatch, action="labeled", labels=["review-override"], body="",
+                        comments=[_oc(f"Override reason: {'abcdef1' + '0' * 33} tester claim is factually wrong")],
                         replies=("VERDICT: REQUEST CHANGES\nmajor | a.py:1 | x | y", "VERDICT: PASS"))
     assert code == 0
+
+
+BLOCKING = ("VERDICT: REQUEST CHANGES\nmajor | a.py:1 | x | y", "VERDICT: PASS")
+FULL_HEAD = "abcdef1" + "0" * 33
+
+
+def test_main_bot_pr_owner_comment_override_passes(monkeypatch):
+    code, calls = _run_main(monkeypatch, action="opened", labels=["review-override"], assoc="NONE", body="",
+                            comments=[_oc(f"Override reason: {FULL_HEAD} owner accepts this finding")], replies=BLOCKING)
+    assert code == 0
+
+
+def test_main_bot_pr_cannot_override_itself(monkeypatch):
+    bot = [_oc(f"Override reason: {FULL_HEAD} self", "NONE", "warpz0ne-harness-bot[bot]", "Bot")]
+    code, _ = _run_main(monkeypatch, action="opened", labels=["review-override"], assoc="NONE",
+                        body=f"Override reason: {FULL_HEAD} self", comments=bot, replies=BLOCKING)
+    assert code == 1
+
+
+def test_main_owner_comment_without_label_does_not_override(monkeypatch):
+    code, _ = _run_main(monkeypatch, action="opened", labels=[], assoc="NONE", body="",
+                        comments=[_oc(f"Override reason: {FULL_HEAD} owner accepts")], replies=BLOCKING)
+    assert code == 1
+
+
+def test_main_rerun_of_synchronize_keeps_owner_override(monkeypatch):
+    owner = [_oc(f"Override reason: {FULL_HEAD} owner accepts")]
+    code, calls = _run_main(monkeypatch, action="synchronize", labels=["review-override"], assoc="NONE", body="",
+                            comments=owner, replies=BLOCKING, attempt="2")
+    assert code == 0 and ("DELETE", "/repos/o/r/issues/7/labels/review-override") not in calls
+    code, calls = _run_main(monkeypatch, action="synchronize", labels=["review-override"], assoc="NONE", body="",
+                            comments=owner, replies=BLOCKING, attempt="1")
+    assert code == 1 and ("DELETE", "/repos/o/r/issues/7/labels/review-override") in calls
 
 
 def test_main_updates_existing_bot_comment_and_reports_vendor_failure(monkeypatch):

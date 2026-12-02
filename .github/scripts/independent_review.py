@@ -18,10 +18,12 @@ Caller-supplied lists (environment, newline-separated; both empty by default):
   REVIEW_SUMMARY_GLOBS    extra generated-data files to summarise instead of sending in full (exact paths or globs).
   REVIEW_NEVER_SEND_GLOBS directory prefixes (each ending in '/') whose files are never sent to an outside model.
 
-Override: label `review-override` plus a PR-description line 'Override reason: <head sha7> <why>' for the CURRENT head.
+Override: label `review-override` plus an unedited PR comment by a trusted person (OWNER/MEMBER/COLLABORATOR,
+never an app or bot) whose first line is 'Override reason: <full 40-character head sha> <why>'. A bot can never
+override its own PR; the PR description no longer counts (any write-capable account can edit it).
 Exit 0 = PASS. Exit 1 (check fails) on any blocker/major finding, a missing/malformed verdict, an API error,
 an unreadable file or a PR too large to review fully, unless the PR
-carries the `review-override` label AND a PR-description line "Override reason: <head sha7> <why>".
+carries the `review-override` label AND a valid override comment for the current head (above).
 Exit 3 = BLOCKED: a vendor key is missing, the builder holds a role, or a vendor hit a limit (no override applies).
 Stdlib only. API keys come from environment variables and are never printed.
 """
@@ -759,16 +761,60 @@ def own_comments(comments, login):
     return [c for c in comments if c.get("body", "").startswith(MARK) and (c.get("user") or {}).get("login") == login]
 
 
-def override_valid(body, author_association, head_sha):
-    """Override lives in the PR description (edits re-run this check): a line
-    'Override reason: <head sha7+> <why>' naming the CURRENT head, from a trusted PR author."""
-    if author_association not in TRUSTED:
+def override_first_line(body):
+    """The comment's FIRST line, raw, when it is the override line: a dedicated override comment starts with
+    'Override reason:' at column 0 of its original text. Nothing later in a comment counts, so quotes, code blocks,
+    HTML and other Markdown containers can never carry an authorization."""
+    first = str(body or "").split("\n", 1)[0].rstrip("\r")
+    return first if first[:16].lower() == "override reason:" else ""
+
+
+def comment_never_edited(c):
+    """GitHub's own edit record for a comment (GraphQL lastEditedAt / includesCreatedEdit), re-read together with its
+    author, association and body. False on any doubt or API trouble: the override then fails closed."""
+    q = ("query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt includesCreatedEdit authorAssociation "
+         "body author{__typename login}}}}")
+    try:
+        res = gh("/graphql", "POST", {"query": q, "variables": {"id": str(c.get("node_id") or "")}})
+        if not isinstance(res, dict) or res.get("errors"):
+            return False
+        node = (res.get("data") or {}).get("node")
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, ValueError, AttributeError):
         return False
-    for line in (body or "").splitlines():
-        m = re.match(r"\s*override reason:\s*([0-9a-f]{7,40})\b\s*\S", line, re.I)
-        if m and head_sha.lower().startswith(m.group(1).lower()):
-            return True
-    return False
+    if not isinstance(node, dict) or "lastEditedAt" not in node or "includesCreatedEdit" not in node:
+        return False                                    # both edit-record fields must be present, not just absent
+    author = node.get("author") or {}
+    return (node["lastEditedAt"] is None and node["includesCreatedEdit"] is False
+            and node.get("authorAssociation") in TRUSTED and author.get("__typename") == "User"
+            and author.get("login") == (c.get("user") or {}).get("login") and node.get("body") == c.get("body"))
+
+
+def trusted_override_comment(c, head_sha, never_edited=None):
+    """A PR conversation comment that authorizes an override of exactly this head:
+    - written by a person, not an app or bot (user.type 'User', login not ending in '[bot]'), whose author_association
+      is OWNER, MEMBER or COLLABORATOR, as GitHub reports it (a bot cannot forge who wrote a comment);
+    - never edited, by GitHub's own edit record (`comment_never_edited`), not by timestamps: anyone with write access,
+      bots included, can edit other people's comments, so an edited comment could have been re-pointed at a new head;
+    - a dedicated comment whose FIRST line is 'Override reason: <FULL 40-character head sha> <why>' at column 0
+      (`override_first_line`): a 7-character prefix could be matched by a brute-forced new commit, and nothing later in
+      a comment counts, so no quote, code block or HTML can carry it."""
+    user = c.get("user") or {}
+    login = str(user.get("login") or "")
+    if c.get("author_association") not in TRUSTED or user.get("type") != "User" or login.endswith("[bot]") or not login:
+        return False
+    if not c.get("created_at") or c.get("updated_at") != c.get("created_at"):
+        return False                                   # cheap first look; the edit record below is the real check
+    m = re.match(r"override reason:[ \t]*([0-9a-f]{40})(?![0-9a-z])[ \t]+\S", override_first_line(c.get("body")), re.I)
+    return bool(m and m.group(1).lower() == head_sha.lower()) and bool((never_edited or comment_never_edited)(c))
+
+
+def override_valid(head_sha, comments, never_edited=None):
+    """True when the CURRENT head carries a valid override reason (the `review-override` label is checked by the caller):
+    an unedited PR conversation comment by a trusted person (`trusted_override_comment`). Nothing a bot can write or
+    edit counts: not the PR description (any write-capable account can edit it), not a comment by an app or bot. So a
+    PR opened by a bot (author_association NONE, e.g. the harness GitHub App) can be overridden by the owner but never
+    by itself, and an owner-opened PR is overridden the same way."""
+    return any(trusted_override_comment(c, head_sha, never_edited) for c in comments or ())
 
 
 def decide(replies, unreadable, too_big, override):
@@ -1302,10 +1348,13 @@ def main():
                 replies[role].append(f"ERROR: {type(e).__name__}")   # recorded; fails the check, never crashes it
             bad_names[role] |= names
     labels = {l["name"] for l in pr.get("labels", [])}
-    if "review-override" in labels and os.environ.get("EVENT_ACTION") == "synchronize":
-        gh(f"/repos/{REPO}/issues/{PR}/labels/review-override", "DELETE")   # stale override: new commits need a new one
+    # Stale override: a new push needs a new one. Only on the push's first run: a re-run of that same run (after the
+    # owner adds the label and a reason for this head) keeps the label. The reason is bound to the head sha either way.
+    if ("review-override" in labels and os.environ.get("EVENT_ACTION") == "synchronize"
+            and (os.environ.get("GITHUB_RUN_ATTEMPT") or "1") == "1"):
+        gh(f"/repos/{REPO}/issues/{PR}/labels/review-override", "DELETE")
         labels.discard("review-override")
-    override = "review-override" in labels and override_valid(pr.get("body"), pr.get("author_association"), head_sha)
+    override = "review-override" in labels and override_valid(head_sha, comments)
     failed, reasons = decide(replies, unreadable, too_big, override)
     bad_bin = [f["filename"] for f in files if unreviewable_binary(f)]
     if bad_bin:
@@ -1377,7 +1426,7 @@ def main():
             + f" · {sent}\n\n_Why: {why}; {effort_note}._\n\n_Usage: {usage_line(use)}._\n\n"
             + ("**Blocking reasons:**\n" + "\n".join(f"- {clean(gate_safe(r) if gated else r)}" for r in reasons[:30]) + "\n\n" if reasons else "")
             + f"### Reviewer ({model_of('reviewer')})\n{rv}\n\n### Tester ({model_of('tester')})\n{ts}\n\n"
-            "_Blocks on any blocker/major finding or a reviewer error. Override: add a line `Override reason: <head sha> <why>` to the PR description, then label `review-override`; valid for that commit only._")
+            "_Blocks on any blocker/major finding or a reviewer error. Override (owner or maintainer only): post a new comment whose first line is `Override reason: <full head sha> <why>`, then label `review-override`; valid for that commit only, never from a bot or an edited comment._")
     for l in top:
         print(l, file=sys.stderr)
     print(f"independent-review usage: {usage_line(use)}", file=sys.stderr)
