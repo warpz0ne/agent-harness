@@ -19,7 +19,7 @@ Caller-supplied lists (environment, newline-separated; both empty by default):
   REVIEW_NEVER_SEND_GLOBS directory prefixes (each ending in '/') whose files are never sent to an outside model.
 
 Override: label `review-override` plus an unedited PR comment by a trusted person (OWNER/MEMBER/COLLABORATOR,
-never an app or bot) with a column-0 line 'Override reason: <full 40-character head sha> <why>'. A bot can never
+never an app or bot) whose first line is 'Override reason: <full 40-character head sha> <why>'. A bot can never
 override its own PR; the PR description no longer counts (any write-capable account can edit it).
 Exit 0 = PASS. Exit 1 (check fails) on any blocker/major finding, a missing/malformed verdict, an API error,
 an unreadable file or a PR too large to review fully, unless the PR
@@ -761,22 +761,12 @@ def own_comments(comments, login):
     return [c for c in comments if c.get("body", "").startswith(MARK) and (c.get("user") or {}).get("login") == login]
 
 
-def override_lines(text):
-    """Lines that can carry an override: they start at column 0 ('Override reason:' with no indent, so no indented code,
-    list or block quote), outside fenced code blocks and HTML comments. Examples and quotes never authorize anything."""
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", str(text or ""), flags=re.S)
-    out, fence = [], None
-    for line in text.splitlines():
-        m = re.match(r" {0,3}(`{3,}|~{3,})", line)
-        if fence is None and m:
-            fence = m.group(1)[0] * len(m.group(1))
-            continue
-        if fence is not None:
-            if re.match(r" {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*$", line):
-                fence = None
-            continue
-        out.append(line)
-    return out
+def override_first_line(body):
+    """The comment's FIRST line, raw, when it is the override line: a dedicated override comment starts with
+    'Override reason:' at column 0 of its original text. Nothing later in a comment counts, so quotes, code blocks,
+    HTML and other Markdown containers can never carry an authorization."""
+    first = str(body or "").split("\n", 1)[0].rstrip("\r")
+    return first if first[:16].lower() == "override reason:" else ""
 
 
 def comment_never_edited(c):
@@ -785,12 +775,16 @@ def comment_never_edited(c):
     q = ("query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt includesCreatedEdit authorAssociation "
          "body author{__typename login}}}}")
     try:
-        node = (gh("/graphql", "POST", {"query": q, "variables": {"id": str(c.get("node_id") or "")}}) or {})
-        node = (node.get("data") or {}).get("node") or {}
+        res = gh("/graphql", "POST", {"query": q, "variables": {"id": str(c.get("node_id") or "")}})
+        if not isinstance(res, dict) or res.get("errors"):
+            return False
+        node = (res.get("data") or {}).get("node")
     except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, ValueError, AttributeError):
         return False
+    if not isinstance(node, dict) or "lastEditedAt" not in node or "includesCreatedEdit" not in node:
+        return False                                    # both edit-record fields must be present, not just absent
     author = node.get("author") or {}
-    return (node.get("lastEditedAt") is None and node.get("includesCreatedEdit") is False
+    return (node["lastEditedAt"] is None and node["includesCreatedEdit"] is False
             and node.get("authorAssociation") in TRUSTED and author.get("__typename") == "User"
             and author.get("login") == (c.get("user") or {}).get("login") and node.get("body") == c.get("body"))
 
@@ -801,21 +795,17 @@ def trusted_override_comment(c, head_sha, never_edited=None):
       is OWNER, MEMBER or COLLABORATOR, as GitHub reports it (a bot cannot forge who wrote a comment);
     - never edited, by GitHub's own edit record (`comment_never_edited`), not by timestamps: anyone with write access,
       bots included, can edit other people's comments, so an edited comment could have been re-pointed at a new head;
-    - a line 'Override reason: <FULL 40-character head sha> <why>' starting at column 0, outside code blocks and HTML
-      comments (`override_lines`): a 7-character prefix could be matched by a brute-forced new commit."""
+    - a dedicated comment whose FIRST line is 'Override reason: <FULL 40-character head sha> <why>' at column 0
+      (`override_first_line`): a 7-character prefix could be matched by a brute-forced new commit, and nothing later in
+      a comment counts, so no quote, code block or HTML can carry it."""
     user = c.get("user") or {}
     login = str(user.get("login") or "")
     if c.get("author_association") not in TRUSTED or user.get("type") != "User" or login.endswith("[bot]") or not login:
         return False
     if not c.get("created_at") or c.get("updated_at") != c.get("created_at"):
         return False                                   # cheap first look; the edit record below is the real check
-    named = False
-    for line in override_lines(c.get("body")):
-        m = re.match(r"override reason:[ \t]*([0-9a-f]{40})(?![0-9a-z])[ \t]+\S", line, re.I)
-        if m and m.group(1).lower() == head_sha.lower():
-            named = True
-            break
-    return named and bool((never_edited or comment_never_edited)(c))
+    m = re.match(r"override reason:[ \t]*([0-9a-f]{40})(?![0-9a-z])[ \t]+\S", override_first_line(c.get("body")), re.I)
+    return bool(m and m.group(1).lower() == head_sha.lower()) and bool((never_edited or comment_never_edited)(c))
 
 
 def override_valid(head_sha, comments, never_edited=None):
@@ -1436,7 +1426,7 @@ def main():
             + f" · {sent}\n\n_Why: {why}; {effort_note}._\n\n_Usage: {usage_line(use)}._\n\n"
             + ("**Blocking reasons:**\n" + "\n".join(f"- {clean(gate_safe(r) if gated else r)}" for r in reasons[:30]) + "\n\n" if reasons else "")
             + f"### Reviewer ({model_of('reviewer')})\n{rv}\n\n### Tester ({model_of('tester')})\n{ts}\n\n"
-            "_Blocks on any blocker/major finding or a reviewer error. Override (owner or maintainer only): post a new comment with a line `Override reason: <full head sha> <why>` at the start of a line, then label `review-override`; valid for that commit only, never from a bot or an edited comment._")
+            "_Blocks on any blocker/major finding or a reviewer error. Override (owner or maintainer only): post a new comment whose first line is `Override reason: <full head sha> <why>`, then label `review-override`; valid for that commit only, never from a bot or an edited comment._")
     for l in top:
         print(l, file=sys.stderr)
     print(f"independent-review usage: {usage_line(use)}", file=sys.stderr)

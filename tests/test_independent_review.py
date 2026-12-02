@@ -113,7 +113,8 @@ def ok(comments, head=H, never_edited=YES):
 def test_override_by_trusted_comment_on_bot_opened_pr():
     # (a) the owner's own unedited comment naming the full head sha passes (on any PR, a bot-opened one included)
     assert ok([_oc(f"Override reason: {H} owner accepts the gap")])
-    assert ok([_oc(f"Thanks\noverride REASON: {H.upper()} ok")])
+    assert ok([_oc(f"override REASON: {H.upper()} ok\nmore text")])
+    assert not ok([_oc(f"Thanks\nOverride reason: {H} ok")])            # only the first line counts
     for assoc in ("MEMBER", "COLLABORATOR"):
         assert ok([_oc(f"Override reason: {H} ok", assoc, "maintainer")])
 
@@ -149,20 +150,20 @@ def test_override_is_bound_to_full_head_and_unedited():
     assert not ok(None) and not ok([])
 
 
-def test_override_line_must_be_explicit_not_quoted_or_example():
+def test_override_line_must_be_the_comments_first_line():
     for body in (f"> Override reason: {H} quoted",
                  f"    Override reason: {H} indented code",
                  f" Override reason: {H} indented",
                  f"- Override reason: {H} list item",
                  f"see Override reason: {H} mid-line",
                  f"```\nOverride reason: {H} fenced\n```",
-                 f"~~~~text\nOverride reason: {H} fenced\n~~~~",
-                 f"```\nOverride reason: {H} unclosed fence",
                  f"<!--\nOverride reason: {H} hidden\n-->",
-                 f"<!-- Override reason: {H} hidden"):
+                 f"<!-- x -->Override reason: {H} after html",
+                 f"<blockquote>\nOverride reason: {H} html quote",
+                 f"> quote\nOverride reason: {H} lazy continuation",
+                 f"\nOverride reason: {H} blank first line"):
         assert not ok([_oc(body)]), body
-    assert ok([_oc(f"```\nexample\n```\nOverride reason: {H} after a closed fence")])
-    assert ok([_oc(f"<!-- note -->\nOverride reason: {H} after a comment")])
+    assert ok([_oc(f"Override reason: {H} why\r\nsecond line")])
 
 
 def test_edit_record_is_read_from_github_and_fails_closed(monkeypatch):
@@ -184,6 +185,13 @@ def test_edit_record_is_read_from_github_and_fails_closed(monkeypatch):
         monkeypatch.setattr(ir, "gh", fake({**node, k: v}))
         assert not ir.override_valid(H, [c]), (k, v)
     monkeypatch.setattr(ir, "gh", fake(None))
+    assert not ir.override_valid(H, [c])
+    for k in ("lastEditedAt", "includesCreatedEdit"):                 # a missing field is not "never edited"
+        monkeypatch.setattr(ir, "gh", fake({x: y for x, y in node.items() if x != k}))
+        assert not ir.override_valid(H, [c]), k
+    monkeypatch.setattr(ir, "gh", lambda *a, **k: {"data": {"node": node}, "errors": [{"message": "x"}]})
+    assert not ir.override_valid(H, [c])                                # any GraphQL error fails closed
+    monkeypatch.setattr(ir, "gh", lambda *a, **k: [node])
     assert not ir.override_valid(H, [c])
     def boom(*a, **k):
         raise ir.urllib.error.URLError("down")

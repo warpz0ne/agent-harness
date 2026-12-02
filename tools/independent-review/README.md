@@ -270,9 +270,9 @@ whole run BLOCKED (exit 3), and the cause is named plainly.
   configuration hash, so changing any of them forces a full review. The state HMAC key is derived from the OpenAI and
   Gemini keys or `REVIEW_STATE_KEY`.
 - Fails on any blocker/major finding. Override (rare judgment call, owner or maintainer only): label `review-override`
-  plus a NEW PR conversation comment by a trusted person (`OWNER`/`MEMBER`/`COLLABORATOR`, a user account, never an
-  app or bot) with a line, at the start of the line and outside code blocks, quotes and HTML comments,
-  `Override reason: <full 40-character head sha> <why>`. Valid for that commit only, and only while the comment is
+  plus a NEW, dedicated PR conversation comment by a trusted person (`OWNER`/`MEMBER`/`COLLABORATOR`, a user account,
+  never an app or bot) whose FIRST line is `Override reason: <full 40-character head sha> <why>` (nothing later in a
+  comment counts). Valid for that commit only, and only while the comment is
   unedited by GitHub's own edit record (anyone with write access, bots included, can edit other people's comments).
   The PR description no longer counts, for the same reason. So a PR opened by a bot (such as the harness GitHub App,
   `author_association` `NONE`) can be overridden by the owner but never by itself. A push's first run removes the
