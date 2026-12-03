@@ -19,6 +19,8 @@ ask, the GOV-06 sign-off comments).
 3. Runs `python3 -I "$GITHUB_ACTION_PATH/../../scripts/independent_review.py"` with `set +x`. The runner downloads the
    whole repository at the action's ref, so the script is the one at that same ref.
 4. Passes the exit code through: 0 PASS, 1 FAIL, 3 BLOCKED (a vendor is missing or limited). Any non-zero fails the job.
+   With `block-on: major` (the default) a negative verdict whose findings are all minor is a PASS; the minors are
+   listed as follow-ups. The owner-only override is unchanged, and a bot can never override.
 5. Optional, never blocking: the review-model trial shadow (see `shadow` below).
 
 ## Inputs
@@ -32,6 +34,7 @@ ask, the GOV-06 sign-off comments).
 | `gov06-signoff` | no | `"0"` | `"1"` also posts the `Reviewed-by-agent` / `Tested-by-agent` sign-off comments, each naming the full 40-character head sha. |
 | `builder-vendor` | no | `anthropic` | The authoring agent's company, never used for either role (`anthropic`, `openai`, `xai`, `gemini`, `google`). |
 | `review-order` | no | `openai-first` | `openai-first` (reviewer OpenAI, tester Gemini) or `gemini-first` (reviewer Gemini, tester OpenAI). |
+| `block-on` | no | `major` | What blocks (`REVIEW_BLOCK_ON`). `major`: a blocker or major finding, a missing or malformed verdict, or a reviewer or tester error (a vendor limit stays BLOCKED, exit 3). A negative verdict (`REQUEST CHANGES` / `FAIL`) whose findings are all rated minor counts as a pass: exit 0, the sign-offs say `Review-verdict: APPROVE` / `Test-verdict: PASS` for the exact head, and the minors are listed in the comment under "Minor findings, follow up, not blocking". A negative verdict with no rated finding, or with a finding line that has no rating, still blocks. `any`: every negative verdict blocks too (the rule before this input). |
 | `openai-model`, `gemini-model` | no | empty | Passed on as `REVIEW_OPENAI_MODEL` / `REVIEW_GEMINI_MODEL` only when set. Empty keeps the script default: `gpt-6.2-sol` / `gemini-4-carbon`. |
 | `summary-globs` | no | empty | Newline-separated exact paths or globs of generated data files (`.json`, `.lock`, or one exact `.toml` path) sent as a one-line summary instead of in full (`REVIEW_SUMMARY_GLOBS`). `*` never crosses a `/`; `**/` matches any number of directories. Code, config, migrations, workflows and `.github/` are never summarized. |
 | `never-send-globs` | no | empty | Newline-separated directory prefixes, each ending in `/` (for example `data/`), whose files are never sent to an outside model (`REVIEW_NEVER_SEND_GLOBS`). The models get a one-line entry (path, status, size, blob sha) and are told the repository's own privacy gate reviews the files. A prefix that is a glob, `..`, absolute, `.github/`, a workflows or a migrations folder fails the run before anything is sent. |

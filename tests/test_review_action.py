@@ -117,10 +117,20 @@ class ReviewAction(unittest.TestCase):
             for m in re.finditer(r"\b([a-z0-9-]+)/([a-z0-9._-]+)@", text):
                 self.assertIn(m.group(1), ("actions", "1password", "example-org", "OWNER"), m.group(0))
 
+    def test_block_on_defaults_to_major_is_checked_and_reaches_the_script(self):
+        block = input_block(self.text, "block-on")
+        self.assertIn("default: major", block)
+        self.assertNotIn("required: true", block)
+        self.assertIn('case "$IN_BLOCK_ON" in (major|any) ;;', self.text)
+        self.assertLess(self.text.index("IN_BLOCK_ON\" in"), self.text.index("1password/load-secrets-action"))
+        run = [s for s in steps_of(self.text) if s.startswith("Run the independent review")]
+        self.assertEqual(len(run), 1)
+        self.assertIn("REVIEW_BLOCK_ON: ${{ inputs.block-on }}", run[0])
+
     def test_readme_documents_every_input_with_a_caller_example(self):
         text = README.read_text()
         for name in ("op-service-account-token", "op-openai-ref", "op-gemini-ref", "github-token",
-                     "gov06-signoff", "builder-vendor", "review-order", "openai-model", "gemini-model", "summary-globs",
+                     "gov06-signoff", "builder-vendor", "review-order", "block-on", "openai-model", "gemini-model", "summary-globs",
                      "never-send-globs", "shadow", "shadow-openai-model", "shadow-gemini-model", "shadow-until"):
             self.assertIn(f"`{name}`", text, name)
         self.assertIn("op-openai-ref: op://<vault>/<openai-item>/credential", text)

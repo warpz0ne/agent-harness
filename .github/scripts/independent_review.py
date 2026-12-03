@@ -24,6 +24,10 @@ override its own PR; the PR description no longer counts (any write-capable acco
 Exit 0 = PASS. Exit 1 (check fails) on any blocker/major finding, a missing/malformed verdict, an API error,
 an unreadable file or a PR too large to review fully, unless the PR
 carries the `review-override` label AND a valid override comment for the current head (above).
+REVIEW_BLOCK_ON (default "major"): with "major", a negative verdict (REQUEST CHANGES / FAIL) whose findings are all
+rated minor counts as a pass: the sign-off is APPROVE / PASS and the minors are listed under "Minor findings, follow
+up, not blocking". A negative verdict with no rated finding, or with a finding-shaped line carrying no rating, still
+blocks. With "any", every negative verdict blocks (the earlier rule). Any other value fails the run.
 Exit 3 = BLOCKED: a vendor key is missing, the builder holds a role, or a vendor hit a limit (no override applies).
 Stdlib only. API keys come from environment variables and are never printed.
 """
@@ -52,6 +56,10 @@ REVIEW_ORDER = (os.environ.get("REVIEW_ORDER") or "openai-first").strip().lower(
 VENDORS, DEFAULTS = ORDERS.get(REVIEW_ORDER, ORDERS["openai-first"])   # main() refuses an unknown REVIEW_ORDER
 DEFAULTS = dict(DEFAULTS)
 MODELS = {"openai": OAI_MODEL, "gemini": GEM_MODEL}
+# What a negative verdict needs to block: "major" (default; a negative verdict whose findings are all minor passes)
+# or "any" (every negative verdict blocks). main() refuses anything else.
+BLOCK_ON_CHOICES = ("major", "any")
+BLOCK_ON = (os.environ.get("REVIEW_BLOCK_ON") or "major").strip().lower()
 # The authoring agent's company: never used for either role. Fixed set; anything else fails the run.
 BUILDERS = {"anthropic": "anthropic", "openai": "openai", "xai": "xai", "gemini": "gemini", "google": "gemini"}
 
@@ -588,15 +596,45 @@ def blockers(builder):
 VERDICTS = {"reviewer": ("VERDICT: APPROVE", "VERDICT: REQUEST CHANGES"), "tester": ("VERDICT: PASS", "VERDICT: FAIL")}
 
 
+RATED = re.compile(r"^[\W\d.]*\**(blocker|major|minor)\b", re.I)
+
+
 def severe(text):
     """Finding lines rated blocker or major (accepts '1.', '-', '*', '**' prefixes)."""
     return [l.strip() for l in text.splitlines() if re.match(r"^[\W\d.]*\**(blocker|major)\b", l.strip(), re.I)]
+
+
+def minors(text):
+    """Finding lines rated minor (same prefixes as severe())."""
+    return [l.strip() for l in text.splitlines() if re.match(r"^[\W\d.]*\**minor\b", l.strip(), re.I)]
+
+
+def unrated(text):
+    """Finding-shaped lines (holding a '|') after the verdict line that carry no blocker/major/minor rating. With
+    block_on 'major' a negative verdict passes only when there are none: an unreadable rating is never read as minor."""
+    lines = [l.strip() for l in text.splitlines() if l.strip()][1:]
+    return [l for l in lines if "|" in l and not RATED.match(l)]
 
 
 def verdict(role, text):
     """Return the verdict line, or None when the reply is empty or malformed."""
     first = next((l.strip().strip("*").strip() for l in text.splitlines() if l.strip()), "")
     return first if first.upper() in VERDICTS[role] else None
+
+
+def chunk_outcome(role, text, block_on=None):
+    """One reply's outcome: 'pass' (positive verdict, no blocker/major finding), 'minor' (a negative verdict whose
+    findings are all rated minor, under block_on 'major': it passes, the minors are follow-ups) or 'fail' (an error, a
+    missing or malformed verdict, a blocker/major finding, or any other negative verdict)."""
+    block_on = block_on or BLOCK_ON
+    if text.startswith("ERROR") or severe(text):
+        return "fail"
+    v = verdict(role, text)
+    if v is None:
+        return "fail"
+    if v.upper() == VERDICTS[role][0]:
+        return "pass"
+    return "minor" if block_on == "major" and minors(text) and not unrated(text) else "fail"
 
 
 def split_part(part, size=CHUNK):
@@ -655,15 +693,10 @@ def agent_id(role, vendors=None):
     return "+".join(VENDOR_IDS[v] for v in vs) if vs else "none"
 
 
-def role_passed(role, texts):
-    """True when every chunk has a valid positive verdict and no blocker/major finding or error."""
-    for t in texts:
-        if t.startswith("ERROR") or severe(t):
-            return False
-        v = verdict(role, t)
-        if v is None or v.upper() != VERDICTS[role][0]:
-            return False
-    return bool(texts)
+def role_passed(role, texts, block_on=None):
+    """True when every chunk passes (chunk_outcome): a valid positive verdict with no blocker/major finding or error,
+    or, under block_on 'major', a negative verdict whose findings are all minor."""
+    return bool(texts) and all(chunk_outcome(role, t, block_on) != "fail" for t in texts)
 
 
 def signoff(role, texts, head_sha, files_reviewed, complete=True, scope="", vendors=None):
@@ -817,8 +850,10 @@ def override_valid(head_sha, comments, never_edited=None):
     return any(trusted_override_comment(c, head_sha, never_edited) for c in comments or ())
 
 
-def decide(replies, unreadable, too_big, override):
-    """replies: {role: [text per chunk]}. Returns (failed, reasons)."""
+def decide(replies, unreadable, too_big, override, block_on=None):
+    """replies: {role: [text per chunk]}. Returns (failed, reasons). Under block_on 'major' (default) a negative
+    verdict whose findings are all minor adds no reason (chunk_outcome 'minor'); under 'any' it blocks."""
+    block_on = block_on or BLOCK_ON
     reasons = []
     for role, texts in replies.items():
         for i, t in enumerate(texts):
@@ -829,8 +864,15 @@ def decide(replies, unreadable, too_big, override):
             else:
                 found = severe(t)
                 reasons += [f"{role} chunk {i+1}: {f}" for f in found]
-                if verdict(role, t).upper() == VERDICTS[role][1] and not found:
-                    reasons.append(f"{role} chunk {i+1}: negative verdict without a parseable blocker/major finding")
+                if found or chunk_outcome(role, t, block_on) != "fail":
+                    continue
+                if block_on == "any":
+                    reasons.append(f"{role} chunk {i+1}: negative verdict (block-on any: every negative verdict blocks)")
+                elif unrated(t):
+                    reasons.append(f"{role} chunk {i+1}: negative verdict with a finding line that has no "
+                                   "blocker/major/minor rating")
+                else:
+                    reasons.append(f"{role} chunk {i+1}: negative verdict without any rated finding")
     if unreadable:
         reasons.append("unreadable files (no patch and content not fetchable): " + ", ".join(unreadable[:10]))
     if too_big:
@@ -838,14 +880,24 @@ def decide(replies, unreadable, too_big, override):
     return (bool(reasons) and not override), reasons
 
 
-def only_vendor_errors(replies, unreadable, too_big):
+def only_vendor_errors(replies, unreadable, too_big, block_on=None):
     """True when the run's only failures were vendor errors (HTTP, timeout, parse, truncated reply, quota):
-    at least one ERROR, every other reply a positive verdict with no blocker/major finding, every file readable."""
+    at least one ERROR, every other reply passing (chunk_outcome: a positive verdict with no blocker/major finding,
+    or a minors-only negative verdict under block_on 'major'), every file readable."""
     errs = [t for ts in replies.values() for t in ts if t.startswith("ERROR")]
     if not errs or unreadable or too_big:
         return False
-    return all(verdict(r, t) is not None and verdict(r, t).upper() == VERDICTS[r][0] and not severe(t)
+    return all(chunk_outcome(r, t, block_on) != "fail"
                for r, ts in replies.items() for t in ts if not t.startswith("ERROR"))
+
+
+def minor_followups(replies, block_on=None):
+    """The minor findings to list under 'Minor findings, follow up, not blocking': every minor line of every reply
+    with a valid verdict, as 'role chunk n: line'. Empty under block_on 'any' (there a minors-only negative blocks)."""
+    if (block_on or BLOCK_ON) != "major":
+        return []
+    return [f"{r} chunk {i+1}: {m}" for r, ts in replies.items() for i, t in enumerate(ts)
+            if not t.startswith("ERROR") and verdict(r, t) is not None for m in minors(t)]
 
 
 def fetched_patch(f, pr, fetch):
@@ -1083,7 +1135,7 @@ def tool_config(builder=None):
     return hashlib.sha256(json.dumps([code, OAI_MODEL, GEM_MODEL, OAI_EFFORT, GEM_THINKING, OAI_MAX_OUT, GEM_MAX_OUT,
                                       DOCS_OAI_EFFORT, DOCS_GEM_THINKING,
                                       list(VENDORS), builder] + ([DEFAULTS] if REVIEW_ORDER != "openai-first" else [])
-                                     ).encode()).hexdigest()[:32]
+                                     + ([BLOCK_ON] if BLOCK_ON != "any" else [])).encode()).hexdigest()[:32]
 
 
 def encode_state(state, key):
@@ -1219,6 +1271,8 @@ def main():
         sys.exit("bad REVIEW_BUILDER_VENDOR (allowed: " + ", ".join(sorted(BUILDERS)) + ")")
     if REVIEW_ORDER not in ORDERS:
         sys.exit("bad REVIEW_ORDER (allowed: " + ", ".join(sorted(ORDERS)) + ")")
+    if BLOCK_ON not in BLOCK_ON_CHOICES:
+        sys.exit("bad REVIEW_BLOCK_ON (allowed: " + ", ".join(BLOCK_ON_CHOICES) + ")")
     blocked = blockers(builder)
     if blocked:  # nothing is replaced and nothing is sent: a lane that cannot run fails the whole run, loudly
         for line in blocked:
@@ -1417,6 +1471,15 @@ def main():
             "reuse": f"result reused from reviewed head `{prev['head'] if prev else ''}`: no file patch changed (rebase only), no model calls"}[mode]
     model_of = lambda r: ", then ".join(MODELS.get(v, v) for v in names_of[r])
     top = limits + ([shared_line] if shared_line else [])
+    # Minor findings stay visible but never block (block-on major): fenced, like the replies, so no line of them renders
+    # as the tool's own text; escaped for the privacy gate where there is one.
+    follow = minor_followups(replies)
+    minor_block = ("### Minor findings, follow up, not blocking\n"
+                   + fenced_replies(["\n".join(gate_safe(m) if gated else m for m in follow[:40])], room // 2) + "\n\n"
+                   if follow else "")
+    block_rule = ("Blocks on a blocker or major finding, a missing or malformed verdict, or a reviewer or tester error; "
+                  "a negative verdict whose findings are all minor passes (block-on major)" if BLOCK_ON == "major"
+                  else "Blocks on any negative verdict, blocker/major finding or reviewer or tester error (block-on any)")
     limit_block = ("".join(f"**{l}**\n" for l in top) + ("\n" if top else "")
                    + ("_Earlier runs:_\n" + "".join(f"- {clean(l)}\n" for l in earlier) + "\n" if earlier else ""))
     body = (f"{MARK}\n{state_line}\n## Independent review — {status}\n\n"
@@ -1425,8 +1488,9 @@ def main():
             + (f", {n_priv} file(s) privacy-review only (withheld; this repository's privacy gate reviews them)" if n_priv else "")
             + f" · {sent}\n\n_Why: {why}; {effort_note}._\n\n_Usage: {usage_line(use)}._\n\n"
             + ("**Blocking reasons:**\n" + "\n".join(f"- {clean(gate_safe(r) if gated else r)}" for r in reasons[:30]) + "\n\n" if reasons else "")
+            + minor_block
             + f"### Reviewer ({model_of('reviewer')})\n{rv}\n\n### Tester ({model_of('tester')})\n{ts}\n\n"
-            "_Blocks on any blocker/major finding or a reviewer error. Override (owner or maintainer only): post a new comment whose first line is `Override reason: <full head sha> <why>`, then label `review-override`; valid for that commit only, never from a bot or an edited comment._")
+            f"_{block_rule}. Override (owner or maintainer only): post a new comment whose first line is `Override reason: <full head sha> <why>`, then label `review-override`; valid for that commit only, never from a bot or an edited comment._")
     for l in top:
         print(l, file=sys.stderr)
     print(f"independent-review usage: {usage_line(use)}", file=sys.stderr)
