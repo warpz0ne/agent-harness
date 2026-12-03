@@ -30,7 +30,7 @@ when `REVIEW_OP_ITEM_XAI` is set. Keys are never copied into GitHub.
 | Code | Meaning | What the caller does |
 |---|---|---|
 | 0 | PASS (or a recorded override) on the exact head | may merge (with green CI) |
-| 1 | FAIL: a blocker/major finding, malformed verdict, vendor error, unreadable file or oversize PR | fix, or re-run after a vendor error (only the failed parts are sent) |
+| 1 | FAIL: a blocker/major finding, malformed verdict, vendor error, unreadable file or oversize PR (with `REVIEW_BLOCK_ON=major`, the default, a negative verdict whose findings are all minor is a PASS with listed follow-ups; `any` blocks on every negative verdict) | fix, or re-run after a vendor error (only the failed parts are sent) |
 | 3 | BLOCKED. A vendor key is missing or empty, the builder's own company holds a lane (both are reported on stderr before any model call, with no PR comment), or a vendor hit a limit mid-run (the LIMIT line says which and ends `— BLOCKED, nothing switched to another vendor`; no other part was tried). No GOV-06 sign-off is posted and nothing takes the lane's place | fix the key or the builder setting, or re-run after the limit clears; do not retry in a loop |
 
 In short: exit 0 = PASS, 1 = FAIL, 3 = BLOCKED.
@@ -269,7 +269,11 @@ whole run BLOCKED (exit 3), and the cause is named plainly.
 - **Builder vendor across runs:** `REVIEW_BUILDER_VENDOR`, the vendor list and the order are part of the tool
   configuration hash, so changing any of them forces a full review. The state HMAC key is derived from the OpenAI and
   Gemini keys or `REVIEW_STATE_KEY`.
-- Fails on any blocker/major finding. Override (rare judgment call, owner or maintainer only): label `review-override`
+- Fails on any blocker/major finding, a malformed verdict or a reviewer or tester error. With `REVIEW_BLOCK_ON=major`
+  (the default; action input `block-on`) a negative verdict whose findings are all rated minor passes: the sign-off
+  is `APPROVE` / `PASS` for the exact head and the minors are listed under "Minor findings, follow up, not blocking";
+  a negative verdict with no rated finding, or a finding line without a rating, still fails. `any` restores the
+  older rule (every negative verdict fails). Override (rare judgment call, owner or maintainer only): label `review-override`
   plus a NEW, dedicated PR conversation comment by a trusted person (`OWNER`/`MEMBER`/`COLLABORATOR`, a user account,
   never an app or bot) whose FIRST line is `Override reason: <full 40-character head sha> <why>` (nothing later in a
   comment counts). Valid for that commit only, and only while the comment is

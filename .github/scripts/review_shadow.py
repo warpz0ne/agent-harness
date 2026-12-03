@@ -62,7 +62,8 @@ def top_severity(c):
 
 
 def role_summary(ir, role, texts):
-    """verdict: positive|negative|error|malformed; blocked mirrors the gate (non-positive verdict or blocker/major)."""
+    """verdict: positive|negative|error|malformed; blocked mirrors the gate (ir.role_passed: a blocker/major finding,
+    an error, a malformed verdict, or a negative verdict that is not minors-only under the gate's block-on rule)."""
     if not texts or any(t.startswith("ERROR") for t in texts):
         v = "error"
     elif any(ir.verdict(role, t) is None for t in texts):
@@ -72,7 +73,7 @@ def role_summary(ir, role, texts):
     else:
         v = "negative"
     c = counts(texts)
-    blocked = v in ("negative", "malformed") or bool(c["blocker"] or c["major"])
+    blocked = not ir.role_passed(role, texts)
     return {"verdict": v, "blocked": blocked, "counts": c, "severity": top_severity(c)}
 
 

@@ -55,6 +55,8 @@ def test_role_summary_mirrors_the_gate():
     bad = sh.role_summary(IR, "reviewer", ["VERDICT: APPROVE\n- **major** | a.py:2 | bug | fix"])
     assert bad["blocked"] and bad["severity"] == "major"                                   # approve + major still blocks
     assert sh.role_summary(IR, "tester", ["VERDICT: FAIL"])["blocked"]
+    minor_only = sh.role_summary(IR, "tester", ["VERDICT: FAIL\nminor | t.py | gap | add"])
+    assert minor_only["verdict"] == "negative" and not minor_only["blocked"]                # block-on major (default)
     assert sh.role_summary(IR, "tester", ["looks fine"])["verdict"] == "malformed"
     assert sh.role_summary(IR, "tester", ["ERROR: incomplete reply"])["verdict"] == "error"
 

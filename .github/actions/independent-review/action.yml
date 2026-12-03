@@ -5,6 +5,7 @@ description: >-
   time through a reader service-account token the caller supplies. Never checks out or runs PR code. Nothing
   switches vendor: a missing key, a limit or the builder's own company in a lane is a BLOCKED failure.
   Exit codes pass through: 0 PASS, 1 FAIL, 3 BLOCKED (a vendor is missing or limited); any non-zero fails the job.
+  With block-on "major" (default) a negative verdict whose findings are all minor is a PASS with listed follow-ups.
   Docs: README.md next to this file.
 inputs:
   op-service-account-token:
@@ -33,6 +34,13 @@ inputs:
       (reviewer Gemini, tester OpenAI). The order only assigns the two roles; no vendor ever replaces another.
     required: false
     default: openai-first
+  block-on:
+    description: >-
+      What blocks (REVIEW_BLOCK_ON). "major" (default): a blocker or major finding, a missing or malformed verdict, or a
+      reviewer or tester error; a negative verdict whose findings are all rated minor counts as a pass (APPROVE / PASS
+      sign-off) and the minors are listed in the comment as follow-ups. "any": every negative verdict blocks too.
+    required: false
+    default: major
   openai-model:
     description: Optional REVIEW_OPENAI_MODEL; empty keeps the script's default (gpt-6.2-sol).
     required: false
@@ -87,6 +95,7 @@ runs:
       env:
         IN_GOV06: ${{ inputs.gov06-signoff }}
         IN_ORDER: ${{ inputs.review-order }}
+        IN_BLOCK_ON: ${{ inputs.block-on }}
         IN_PR: ${{ github.event.pull_request.number }}
         IN_TOKEN_SET: ${{ inputs.op-service-account-token != '' }}
         IN_OPENAI_REF: ${{ inputs.op-openai-ref }}
@@ -96,6 +105,7 @@ runs:
         set -euo pipefail
         case "$IN_GOV06" in (0|1) ;; (*) echo "::error::gov06-signoff must be 0 or 1"; exit 2;; esac
         case "$IN_ORDER" in (openai-first|gemini-first) ;; (*) echo "::error::review-order must be openai-first or gemini-first"; exit 2;; esac
+        case "$IN_BLOCK_ON" in (major|any) ;; (*) echo "::error::block-on must be major or any"; exit 2;; esac
         case "$IN_PR" in (''|*[!0-9]*) echo "::error::independent-review runs only on pull_request events"; exit 2;; esac
         if [ "$IN_TOKEN_SET" != "true" ]; then echo "::error::op-service-account-token is empty"; exit 2; fi
         if [ -z "$IN_OPENAI_REF" ]; then echo "::error::op-openai-ref is empty"; exit 2; fi
@@ -124,6 +134,7 @@ runs:
         GOV06_SIGNOFF: ${{ inputs.gov06-signoff }}
         REVIEW_BUILDER_VENDOR: ${{ inputs.builder-vendor }}
         REVIEW_ORDER: ${{ inputs.review-order }}
+        REVIEW_BLOCK_ON: ${{ inputs.block-on }}
         REVIEW_SUMMARY_GLOBS: ${{ inputs.summary-globs }}
         REVIEW_NEVER_SEND_GLOBS: ${{ inputs.never-send-globs }}
         EVENT_ACTION: ${{ github.event.action }}

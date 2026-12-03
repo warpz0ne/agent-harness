@@ -1945,3 +1945,145 @@ def test_head_moved_blocks_posting():
     for w in writes:
         assert "stop_if_head_moved(head_sha" in src[:w.start()].rstrip().splitlines()[-1]
     assert ir.EXIT_HEAD_MOVED == 4
+
+
+# ---- block-on: minor findings do not block (owner decision 2026-12-03) ------------------------------------------
+MINOR_R = "VERDICT: REQUEST CHANGES\n1. minor | a.py:3 | naming | rename\n- **minor** | b.py:9 | comment typo | fix it"
+MINOR_T = "VERDICT: FAIL\nminor | tests/test_a.py | edge case not covered | add a case"
+H40 = "a" * 40
+
+
+def test_minors_only_negative_verdict_passes_by_default():
+    assert ir.BLOCK_ON == "major"                                               # the default without REVIEW_BLOCK_ON
+    assert ir.chunk_outcome("reviewer", MINOR_R) == "minor" and ir.chunk_outcome("tester", MINOR_T) == "minor"
+    assert ir.decide({"reviewer": [MINOR_R], "tester": [MINOR_T]}, [], False, False) == (False, [])
+    assert ir.role_passed("reviewer", [OK_R, MINOR_R]) and ir.role_passed("tester", [MINOR_T])
+    # the GOV-06 / trusted-gate sign-off lines are the positive ones, naming the exact head
+    assert ir.signoff("reviewer", [MINOR_R], H40, 3) == f"Reviewed-by-agent: {ir.AGENT_IDS['reviewer']} @ {H40}\nReview-verdict: APPROVE"
+    t = ir.signoff("tester", [MINOR_T], H40, 3)
+    assert f"Tested-by-agent: {ir.AGENT_IDS['tester']} @ {H40}\nTest-verdict: PASS\n" in t
+    # the minors stay listed as follow-ups
+    follow = ir.minor_followups({"reviewer": [MINOR_R], "tester": [MINOR_T]})
+    assert len(follow) == 3 and follow[0].startswith("reviewer chunk 1: 1. minor | a.py:3")
+    assert follow[-1].startswith("tester chunk 1: minor | tests/test_a.py")
+
+
+def test_any_major_or_blocker_still_blocks():
+    for role, text in (("reviewer", MINOR_R + "\nmajor | c.py:1 | bug | fix"),
+                       ("reviewer", "VERDICT: APPROVE\nminor | a | b | c\n**blocker** | d.py | leak | fix"),
+                       ("tester", MINOR_T + "\n2. Major | tests/x.py | risky path untested | add test")):
+        other = {"reviewer": "tester", "tester": "reviewer"}[role]
+        replies = {role: [text], other: [OK_R if other == "reviewer" else OK_T]}
+        failed, why = ir.decide(replies, [], False, False)
+        assert failed and any(re.search(r"major|blocker", w, re.I) for w in why), text
+        assert not ir.role_passed(role, [text])
+        assert ir.signoff(role, [text], H40, 1).split("\n")[1] in ("Review-verdict: REQUEST-CHANGES", "Test-verdict: FAIL")
+    # one minors-only chunk does not rescue a major in another chunk of the same role
+    assert ir.decide({"reviewer": [MINOR_R, "VERDICT: REQUEST CHANGES\nmajor | z | y | x"], "tester": [OK_T]},
+                     [], False, False)[0]
+
+
+def test_malformed_or_unrated_negative_verdict_blocks():
+    cases = ["minor | a | b | c",                                          # no verdict line at all
+             "Looks mostly fine\nminor | a | b | c",                       # malformed verdict line
+             "VERDICT: REQUEST CHANGES",                                   # negative, no finding at all
+             "VERDICT: REQUEST CHANGES\nsee prose below, it is minor",     # negative, prose only
+             "VERDICT: REQUEST CHANGES\nminor | a | b | c\ncritical | d.py | x | y",   # an unrated finding line
+             "VERDICT: REQUEST CHANGES\nminor | a | b | c\n| a.py | no rating | fix"]
+    for t in cases:
+        failed, why = ir.decide({"reviewer": [t], "tester": [OK_T]}, [], False, False)
+        assert failed and why, t
+        assert not ir.role_passed("reviewer", [t])
+        assert ir.signoff("reviewer", [t], H40, 1).endswith("Review-verdict: REQUEST-CHANGES"), t
+    assert any("no blocker/major/minor rating" in w for w in ir.decide(
+        {"reviewer": [cases[4]], "tester": [OK_T]}, [], False, False)[1])
+
+
+def test_vendor_error_or_quota_still_blocks_with_minor_replies():
+    # a reviewer or tester error blocks even when the other reply is minors-only
+    failed, why = ir.decide({"reviewer": ["ERROR: vendor quota (quota)"], "tester": [MINOR_T]}, [], False, False)
+    assert failed and why == ["reviewer chunk 1: ERROR: vendor quota (quota)"]
+    assert ir.decide({"reviewer": [MINOR_R], "tester": ["ERROR: incomplete reply: gemini finishReason MAX_TOKENS"]},
+                     [], False, False)[0]
+    assert ir.signoff("reviewer", ["ERROR: vendor quota (quota)"], H40, 1).endswith("REQUEST-CHANGES")
+    # a minors-only reply next to a vendor error is kept for a resume (it passed), like a positive one
+    assert ir.only_vendor_errors({"reviewer": ["ERROR: URLError"], "tester": [MINOR_T]}, [], False)
+    # an incomplete review (unreadable file, oversize PR) never signs positive, minors-only or not
+    assert ir.signoff("reviewer", [MINOR_R], H40, 1, complete=False).endswith("REQUEST-CHANGES")
+
+
+def test_quota_mid_run_is_blocked_exit_3_with_no_signoff(monkeypatch):
+    # end to end through main(): the reviewer is minors-only, the tester's vendor hits a quota -> BLOCKED (exit 3)
+    pr = {"head": {"sha": H40}, "base": {"sha": "b" * 40}, "title": "t", "body": "", "labels": []}
+    files = [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x = 1"}]
+    posted = []
+
+    def gh(path, method="GET", body=None):
+        if method != "GET":
+            posted.append((method, path, body)); return {}
+        if path.endswith("/files?per_page=100&page=1"):
+            return files
+        if "/comments?" in path:
+            return []
+        return pr
+
+    def gem(system, data):
+        raise ir.VendorLimit("gemini", "quota")
+    monkeypatch.setattr(ir, "gh", gh)
+    monkeypatch.setattr(ir, "REPO", "o/r"); monkeypatch.setattr(ir, "PR", 7); monkeypatch.setattr(ir, "GH", "t")
+    monkeypatch.setattr(ir, "OAI", "k1"); monkeypatch.setattr(ir, "GEM", "k2")
+    monkeypatch.setattr(ir, "openai", lambda s, d: MINOR_R)
+    monkeypatch.setattr(ir, "gemini", gem)
+    monkeypatch.setenv("GOV06_SIGNOFF", "1")
+    with pytest.raises(SystemExit) as e:
+        ir.main()
+    assert e.value.code == ir.EXIT_QUOTA
+    bodies = [b["body"] for _, _, b in posted if b and "body" in b]
+    assert len(bodies) == 1 and "BLOCKED: vendor quota" in bodies[0]          # the review comment only
+    assert not any("Review-verdict:" in b or "Test-verdict:" in b for b in bodies)   # no sign-off on a quota stop
+
+
+def test_main_posts_positive_signoffs_and_lists_minors(monkeypatch):
+    pr = {"head": {"sha": H40}, "base": {"sha": "b" * 40}, "title": "t", "body": "", "labels": []}
+    files = [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1 @@\n+x = 1"}]
+    posted = []
+
+    def gh(path, method="GET", body=None):
+        if method != "GET":
+            posted.append(body); return {}
+        if path.endswith("/files?per_page=100&page=1"):
+            return files
+        if "/comments?" in path:
+            return []
+        return pr
+    monkeypatch.setattr(ir, "gh", gh)
+    monkeypatch.setattr(ir, "REPO", "o/r"); monkeypatch.setattr(ir, "PR", 7); monkeypatch.setattr(ir, "GH", "t")
+    monkeypatch.setattr(ir, "OAI", "k1"); monkeypatch.setattr(ir, "GEM", "k2")
+    monkeypatch.setattr(ir, "openai", lambda s, d: MINOR_R)
+    monkeypatch.setattr(ir, "gemini", lambda s, d: MINOR_T)
+    monkeypatch.setenv("GOV06_SIGNOFF", "1")
+    with pytest.raises(SystemExit) as e:
+        ir.main()
+    assert e.value.code == 0
+    main_c, rev, tst = (b["body"] for b in posted)
+    assert "## Independent review — PASS\n" in main_c and "Blocking reasons" not in main_c
+    assert "### Minor findings, follow up, not blocking\n```text\nreviewer chunk 1: 1. minor | a.py:3" in main_c
+    assert rev.endswith(f"@ {H40}\nReview-verdict: APPROVE")
+    assert f"@ {H40}\nTest-verdict: PASS\n" in tst
+
+
+def test_block_on_any_keeps_the_old_rule(monkeypatch):
+    failed, why = ir.decide({"reviewer": [MINOR_R], "tester": [OK_T]}, [], False, False, block_on="any")
+    assert failed and any("block-on any" in w for w in why)
+    assert not ir.role_passed("tester", [MINOR_T], block_on="any")
+    assert ir.minor_followups({"reviewer": [MINOR_R]}, block_on="any") == []
+    m = _load_env(monkeypatch, REVIEW_BLOCK_ON="any")
+    assert m.BLOCK_ON == "any" and m.signoff("reviewer", [MINOR_R], H40, 1).endswith("REQUEST-CHANGES")
+    assert m.tool_config("anthropic") != ir.tool_config("anthropic")        # state is not reused across the switch
+
+
+def test_bad_block_on_fails_the_run(monkeypatch):
+    m = _load_env(monkeypatch, REVIEW_BLOCK_ON="minor", GITHUB_REPOSITORY="o/r", PR_NUMBER="7", GITHUB_TOKEN="t")
+    with pytest.raises(SystemExit) as e:
+        m.main()
+    assert "bad REVIEW_BLOCK_ON" in str(e.value.code)

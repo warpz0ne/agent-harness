@@ -8,6 +8,8 @@
 #   REVIEW_TOOL_REF (optional): harness commit/ref of the trusted review script; default origin/main.
 #   REVIEW_BUILDER_VENDOR (optional): the authoring agent's company, never used to review; default anthropic.
 #   REVIEW_FULL=1 (optional): skip incremental re-review and send the whole diff (see README, cost controls).
+#   REVIEW_BLOCK_ON (optional): "major" (default; a negative verdict whose findings are all minor passes, the minors
+#     are listed as follow-ups) or "any" (every negative verdict blocks). Any other value fails the run.
 #   REVIEW_SUMMARY_GLOBS, REVIEW_NEVER_SEND_GLOBS (optional): newline-separated lists, passed to the script as they
 #     are (see README, cost controls).
 # Exit 0 = PASS, 1 = FAIL (fix, or override per your repository's rules),
