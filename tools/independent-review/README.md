@@ -1,7 +1,7 @@
 # independent-review
 
 Every PR gets an independent review: **OpenAI as reviewer, Gemini as tester** (vendors independent of the authoring
-agent). Default models are `gpt-6.2-sol` (`REVIEW_OPENAI_MODEL`) and `gemini-4-carbon` (`REVIEW_GEMINI_MODEL`).
+agent). Default models are `gpt-5.5` (`REVIEW_OPENAI_MODEL`) and `gemini-4-carbon` (`REVIEW_GEMINI_MODEL`).
 The caller merges only on PASS. Nothing ever switches vendor: when a vendor key is missing, when the
 builder's own company holds a lane, or when a vendor hits a limit, the run is BLOCKED (exit 3) and says which (see
 [Vendors and limits](#vendors-and-limits)).
@@ -144,7 +144,7 @@ caller-supplied summary entry can summarize it).
    `systemInstruction`, byte-identical for every chunk and run of a role, no per-run data), then the input: the
    per-run fence marker, the PR header and the full file list (the same for every chunk of a role in a run), then the part
    number and the diff. OpenAI caches a repeated prompt prefix of 1,024 tokens or more automatically, and Gemini 2.5+
-   models cache implicitly (both unverified for `gpt-6.2-sol` and `gemini-4-carbon`; the usage line shows the
+   models cache implicitly (both unverified for `gpt-5.5` and `gemini-4-carbon`; the usage line shows the
    cached tokens either way). Explicit Gemini `cachedContent` is not used: the fixed prefix is far below its minimum
    size and it bills storage by the hour.
 5. **Right-size effort.** When every changed file (old and new names) is documentation (`*.md`, or text and images
@@ -160,7 +160,7 @@ caller-supplied summary entry can summarize it).
 
    | Variable | Default | Allowed | Sent as |
    |---|---|---|---|
-   | `REVIEW_OPENAI_MODEL` | `gpt-6.2-sol` | model id | reviewer model (OpenAI Responses API) |
+   | `REVIEW_OPENAI_MODEL` | `gpt-5.5` | model id | reviewer model (OpenAI Responses API) |
    | `REVIEW_GEMINI_MODEL` | `gemini-4-carbon` | model id | tester model |
    | `REVIEW_OPENAI_EFFORT` | `medium` | none, low, medium, high, xhigh | Responses API `reasoning.effort` |
    | `REVIEW_OPENAI_MAX_OUTPUT_TOKENS` | 16000 | 2000..128000 | `max_output_tokens` (includes reasoning tokens) |

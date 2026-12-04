@@ -42,7 +42,7 @@ inputs:
     required: false
     default: major
   openai-model:
-    description: Optional REVIEW_OPENAI_MODEL; empty keeps the script's default (gpt-6.2-sol).
+    description: Optional REVIEW_OPENAI_MODEL; empty keeps the script's default (gpt-5.5).
     required: false
     default: ""
   gemini-model:

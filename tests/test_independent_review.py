@@ -684,7 +684,7 @@ def test_spend_caps_defaults_and_env_parsing():
 
 
 def test_model_prices_follow_the_2026_12_01_list():
-    """Gemini 4 doubled on 2026-12-01. Defaults are gpt-6.2-sol / gemini-4-carbon; older rows and fallbacks stay."""
+    """Gemini 4 doubled on 2026-12-01. Defaults are gpt-5.5 / gemini-4-carbon; older rows and fallbacks stay."""
     assert ir.model_prices("gemini", "gemini-4-carbon") == (4.0, 0.4, 20.0)
     assert ir.model_prices("gemini", "gemini-4-argon") == (4.0, 0.4, 20.0)
     assert ir.model_prices("openai", "gpt-6.1-sol") == (2.0, 0.1, 10.0)
@@ -693,8 +693,8 @@ def test_model_prices_follow_the_2026_12_01_list():
     assert ir.model_prices("gemini", "gemini-3.1-pro-preview") == (2.0, 0.2, 12.0)
     assert ir.model_prices("openai", "unlisted-model") == (5.0, 0.5, 30.0)
     assert ir.model_prices("gemini", "unlisted-model") == (2.0, 0.2, 12.0)
-    assert ir.OAI_MODEL == "gpt-6.2-sol" and ir.GEM_MODEL == "gemini-4-carbon"
-    assert ir.PRICES["openai"] == (2.0, 0.2, 10.0) and ir.PRICES["gemini"] == (4.0, 0.4, 20.0)
+    assert ir.OAI_MODEL == "gpt-5.5" and ir.GEM_MODEL == "gemini-4-carbon"
+    assert ir.PRICES["openai"] == (5.0, 0.5, 30.0) and ir.PRICES["gemini"] == (4.0, 0.4, 20.0)
 
 
 def test_truncated_or_empty_replies_fail_closed(monkeypatch):
