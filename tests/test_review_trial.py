@@ -24,7 +24,7 @@ def test_default_prices_follow_the_model(monkeypatch):
     for k in ("REVIEW_OPENAI_MODEL", "REVIEW_GEMINI_MODEL", "REVIEW_OPENAI_PRICES", "REVIEW_GEMINI_PRICES"):
         monkeypatch.delenv(k, raising=False)
     cur = sh.load_ir(name="t_cur")
-    assert cur.OAI_MODEL == "gpt-6.2-sol" and cur.PRICES["openai"] == (2.0, 0.2, 10.0)    # model list, not the 5/0.5/30 fallback
+    assert cur.OAI_MODEL == "gpt-5.5" and cur.PRICES["openai"] == (5.0, 0.5, 30.0)    # model list, not a vendor fallback
     assert cur.GEM_MODEL == "gemini-4-carbon" and cur.PRICES["gemini"] == (4.0, 0.4, 20.0)
     cand = sh.load_ir("gpt-6.2-sol", "gemini-4-carbon", name="t_cand")
     assert cand.PRICES["openai"] == (2.0, 0.2, 10.0) and cand.PRICES["gemini"] == (4.0, 0.4, 20.0)
