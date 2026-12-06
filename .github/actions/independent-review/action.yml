@@ -86,6 +86,14 @@ inputs:
       off even when shadow is "1".
     required: false
     default: ""
+  arch-scope:
+    description: >-
+      Repositories whose pull requests the reviewer also checks for an undocumented architecture change
+      (REVIEW_ARCH_SCOPE): newline- or comma-separated `owner/name` entries, or `none` to turn the check off. Empty
+      (default) uses the list bundled with this action (arch-scope.json next to this file); a non-empty value replaces
+      it. Nothing is fetched at run time. It adds one section to the reviewer's prompt, no extra call.
+    required: false
+    default: ""
   followup-on-merged:
     description: >-
       "1" opens one GitHub issue labelled override-followup when the review fails (exit 1, a blocking finding) on a
@@ -147,6 +155,7 @@ runs:
         REVIEW_BLOCK_ON: ${{ inputs.block-on }}
         REVIEW_SUMMARY_GLOBS: ${{ inputs.summary-globs }}
         REVIEW_NEVER_SEND_GLOBS: ${{ inputs.never-send-globs }}
+        REVIEW_ARCH_SCOPE: ${{ inputs.arch-scope }}
         EVENT_ACTION: ${{ github.event.action }}
         OPENAI_API_KEY: ${{ steps.keys.outputs.OPENAI_API_KEY }}
         GEMINI_API_KEY: ${{ steps.keys.outputs.GEMINI_API_KEY }}
@@ -207,6 +216,7 @@ runs:
         REVIEW_BUILDER_VENDOR: ${{ inputs.builder-vendor }}
         REVIEW_SUMMARY_GLOBS: ${{ inputs.summary-globs }}
         REVIEW_NEVER_SEND_GLOBS: ${{ inputs.never-send-globs }}
+        REVIEW_ARCH_SCOPE: ${{ inputs.arch-scope }}
         EVENT_ACTION: ${{ github.event.action }}
         OPENAI_API_KEY: ${{ steps.keys.outputs.OPENAI_API_KEY }}
         GEMINI_API_KEY: ${{ steps.keys.outputs.GEMINI_API_KEY }}

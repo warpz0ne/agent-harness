@@ -41,6 +41,7 @@ ask, the GOV-06 sign-off comments).
 | `shadow` | no | `"0"` | `"1"` also runs the never-blocking side-by-side shadow of a candidate model pair after the review; it posts nothing and leaves a labels-and-numbers `review-shadow-*` artifact. |
 | `shadow-openai-model`, `shadow-gemini-model` | no | `gpt-6.2-sol`, `gemini-4-carbon` | Candidate models for the shadow. |
 | `shadow-until` | no | empty | Last day (ET, `YYYY-MM-DD`, inclusive) the shadow runs. Empty means the shadow is off even when `shadow` is `"1"`. |
+| `arch-scope` | no | empty | Repositories (newline- or comma-separated `owner/name`, or `none`) whose pull requests the reviewer also checks for an undocumented architecture change. Empty uses the list bundled in `arch-scope.json` next to the action; a non-empty value replaces it. One extra section in the reviewer prompt, no extra call, nothing fetched at run time. |
 | `followup-on-merged` | no | `"0"` | `"1"` opens one `override-followup` issue when the review FAILs (exit 1) on a PR that is already merged when it finishes, e.g. one an owner merged past review with a ruleset bypass. One issue per head; never changes the result. Needs `issues: write`. |
 
 The script's other settings (`REVIEW_*` environment variables) keep their defaults; they are listed at the top of

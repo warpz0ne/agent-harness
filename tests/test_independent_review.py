@@ -2087,3 +2087,83 @@ def test_bad_block_on_fails_the_run(monkeypatch):
     with pytest.raises(SystemExit) as e:
         m.main()
     assert "bad REVIEW_BLOCK_ON" in str(e.value.code)
+
+
+# ---- Architecture check (owner 2026-12-05): one reviewer-prompt section for repositories in the bundled scope -----
+def _repo(monkeypatch, name):
+    monkeypatch.setattr(ir, "REPO", name)
+    monkeypatch.delenv("REVIEW_ARCH_SCOPE", raising=False)
+
+
+def test_arch_section_only_in_the_reviewer_prompt_of_a_scoped_repo(monkeypatch):
+    _repo(monkeypatch, "warpz0ne/hummingbay")
+    rev, tst = ir.instructions(ir.ROLE["reviewer"]), ir.instructions(ir.ROLE["tester"])
+    assert ir.ARCH_SECTION in rev and rev.endswith(ir.ARCH_SECTION)
+    assert ir.ARCH_SECTION not in tst and tst == f"{ir.SYSTEM}\n\n{ir.ROLE['tester']}\n\n{ir.guard()}"
+    assert rev.startswith(f"{ir.SYSTEM}\n\n{ir.ROLE['reviewer']}\n\n{ir.guard()}")   # the cacheable prefix is untouched
+    for word in ("major", "decision record", "docs/decisions/", "docs/adr/", "new service or component", "data flow",
+                 "trust boundary", "storage", "external dependency", "deploy topology", "do not mention this check"):
+        assert word in ir.ARCH_SECTION, word
+
+
+def test_arch_section_absent_outside_the_scope(monkeypatch):
+    for name in ("warpz0ne/personal-memory-data", "other/hummingbay", "warpz0ne/hummingbay-x", ""):
+        _repo(monkeypatch, name)
+        assert ir.ARCH_SECTION not in ir.instructions(ir.ROLE["reviewer"]), name
+
+
+def test_bundled_scope_is_the_ops_scope_plus_namma_rummy():
+    scope = ir.arch_scope(override="")
+    assert sorted(scope) == sorted(f"warpz0ne/{n}" for n in (
+        "ops", "hummingbay", "agent-harness", "console", "roost", "personal-memory-kit", "agent-project-template",
+        "namma-rummy"))
+    assert "warpz0ne/personal-memory-data" not in scope
+
+
+def test_arch_scope_override_replaces_the_bundle(monkeypatch):
+    _repo(monkeypatch, "acme/widget")
+    monkeypatch.setenv("REVIEW_ARCH_SCOPE", "acme/widget\nacme/other")
+    assert ir.arch_check_applies() and ir.ARCH_SECTION in ir.instructions(ir.ROLE["reviewer"])
+    monkeypatch.setenv("REVIEW_ARCH_SCOPE", "Acme/Widget, x/y")                    # case-insensitive, comma or newline
+    assert ir.arch_check_applies()
+    monkeypatch.setenv("REVIEW_ARCH_SCOPE", "widget")                              # a bare name matches any owner
+    assert ir.arch_check_applies()
+    monkeypatch.setenv("REVIEW_ARCH_SCOPE", "acme/other")
+    assert not ir.arch_check_applies()
+    _repo(monkeypatch, "warpz0ne/hummingbay")
+    monkeypatch.setenv("REVIEW_ARCH_SCOPE", "acme/other")                          # the override replaces, never adds
+    assert not ir.arch_check_applies() and ir.ARCH_SECTION not in ir.instructions(ir.ROLE["reviewer"])
+    monkeypatch.setenv("REVIEW_ARCH_SCOPE", "none")
+    assert ir.arch_scope() == [] and not ir.arch_check_applies()
+
+
+def test_bad_scope_fails_loud_never_silently_off(monkeypatch, tmp_path):
+    for bad in ("acme/widget/extra", "a b", "../x", "acme/", "none, acme/x"):
+        with pytest.raises(ValueError):
+            ir.arch_scope(override=bad)
+    for body in ("not json", "{}", '{"in_scope": []}', '{"in_scope": 7}'):
+        f = tmp_path / "s.json"; f.write_text(body)
+        with pytest.raises(ValueError):
+            ir.arch_scope(override="", path=str(f))
+    with pytest.raises(ValueError):
+        ir.arch_scope(override="", path=str(tmp_path / "missing.json"))
+    monkeypatch.setenv("REVIEW_ARCH_SCOPE", "acme//x")
+    monkeypatch.setattr(ir, "REPO", "o/r"); monkeypatch.setattr(ir, "PR", 1); monkeypatch.setattr(ir, "GH", "t")
+    with pytest.raises(SystemExit) as e:
+        ir.main()
+    assert "bad architecture scope" in str(e.value)
+
+
+def test_arch_scope_changes_the_state_fingerprint(monkeypatch):
+    _repo(monkeypatch, "warpz0ne/hummingbay"); on = ir.tool_config("anthropic")
+    _repo(monkeypatch, "warpz0ne/personal-memory-data"); off = ir.tool_config("anthropic")
+    assert on != off          # a review recorded before the section existed is not reused as if it had it
+
+
+def test_arch_check_adds_no_model_call(monkeypatch):
+    _repo(monkeypatch, "warpz0ne/hummingbay")
+    seen = []
+    monkeypatch.setattr(ir, "post", lambda url, headers, body: seen.append(url) or {
+        "status": "completed", "output": [{"type": "message", "content": [{"text": "VERDICT: APPROVE"}]}]})
+    monkeypatch.setattr(ir, "OAI", "k1")
+    assert ir.openai(ir.ROLE["reviewer"], "DATA") == "VERDICT: APPROVE" and len(seen) == 1
