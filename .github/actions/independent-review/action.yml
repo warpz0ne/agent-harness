@@ -86,6 +86,15 @@ inputs:
       off even when shadow is "1".
     required: false
     default: ""
+  followup-on-merged:
+    description: >-
+      "1" opens one GitHub issue labelled override-followup when the review fails (exit 1, a blocking finding) on a
+      pull request that is already merged by the time it finishes, for example one the owner merged past the review
+      with his own ruleset bypass. The issue names the PR, the exact head sha and the run, and points at the review
+      comment. One issue per PR head; it never changes the review's result. "0" (default) does not. The caller's
+      job needs issues: write.
+    required: false
+    default: "0"
 runs:
   using: composite
   steps:
@@ -126,6 +135,7 @@ runs:
     # The script is the trusted copy in this action's own checkout (the runner downloads the whole repository at
     # the action's ref, or, for a caller that uses a local path, the base commit it checked out); never the PR's code.
     - name: Run the independent review
+      id: review
       shell: bash
       env:
         PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -154,6 +164,35 @@ runs:
         # Pass the script's exit code through unchanged (0 PASS, 1 FAIL, 3 BLOCKED: a vendor is missing or limited).
         rc=0; python3 -I "$script" || rc=$?
         exit "$rc"
+
+    # Follow-up on a merged PR: a post-merge review that blocks opens one issue, so a finding on a change that is
+    # already live is never lost. Only on a real FAIL (exit 1); a BLOCKED run (a vendor limit) is not a finding.
+    - name: Open a follow-up issue when the review blocks an already-merged PR
+      if: always() && inputs.followup-on-merged == '1' && steps.review.outcome == 'failure'
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set +x
+        set -uo pipefail
+        merged="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.merged' 2>/dev/null || echo unknown)"
+        if [ "$merged" != "true" ]; then echo "PR #$PR_NUMBER is not merged ($merged): no follow-up issue"; exit 0; fi
+        title="Follow-up: independent review blocked merged PR #$PR_NUMBER at ${HEAD_SHA:0:12}"
+        have="$(gh issue list --repo "$REPO" --state all --label override-followup --search "in:title \"$title\"" \
+          --json title --jq "map(select(.title == \"$title\")) | length" 2>/dev/null || echo 0)"
+        if [ "${have:-0}" != "0" ]; then echo "follow-up issue already open for this head"; exit 0; fi
+        gh label create override-followup --repo "$REPO" --color B60205 \
+          --description "A post-merge independent review found a blocking problem" >/dev/null 2>&1 || true
+        body="PR #$PR_NUMBER was merged before its independent review finished, and the review blocked head \`$HEAD_SHA\`.
+        The findings are in the review comment on the PR. Run: $RUN_URL
+
+        Fix it in a follow-up pull request, or revert the merge."
+        gh issue create --repo "$REPO" --title "$title" --label override-followup --body "$body"
 
     # Review-model trial: the shadow runs after the blocking review whatever its result, and can never change it
     # (continue-on-error, and the script always exits 0). It posts nothing to the PR.

@@ -131,7 +131,8 @@ class ReviewAction(unittest.TestCase):
         text = README.read_text()
         for name in ("op-service-account-token", "op-openai-ref", "op-gemini-ref", "github-token",
                      "gov06-signoff", "builder-vendor", "review-order", "block-on", "openai-model", "gemini-model", "summary-globs",
-                     "never-send-globs", "shadow", "shadow-openai-model", "shadow-gemini-model", "shadow-until"):
+                     "never-send-globs", "shadow", "shadow-openai-model", "shadow-gemini-model", "shadow-until",
+                     "followup-on-merged"):
             self.assertIn(f"`{name}`", text, name)
         self.assertIn("op-openai-ref: op://<vault>/<openai-item>/credential", text)
         self.assertIn("pull_request_target", text)
@@ -155,6 +156,12 @@ class ParsesAsYaml(unittest.TestCase):
         self.assertEqual(action["inputs"]["summary-globs"]["default"], "")
         self.assertEqual(action["inputs"]["never-send-globs"]["default"], "")
         self.assertEqual(action["inputs"]["shadow-until"]["default"], "")
+        self.assertEqual(action["inputs"]["followup-on-merged"]["default"], "0")
+        step = [s for s in action["runs"]["steps"] if s.get("name", "").startswith("Open a follow-up issue")]
+        self.assertEqual(len(step), 1)
+        self.assertIn("steps.review.outcome == 'failure'", step[0]["if"])
+        self.assertTrue(step[0]["continue-on-error"])
+        self.assertIn(".merged", step[0]["run"])
 
 
 if __name__ == "__main__":
