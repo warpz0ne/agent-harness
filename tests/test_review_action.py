@@ -114,7 +114,7 @@ class ReviewAction(unittest.TestCase):
                 seen += 1
         self.assertEqual(seen, 2)
         bundle = json.loads((ACTION.parent / "arch-scope.json").read_text())
-        self.assertTrue(bundle["in_scope"] and all(re.fullmatch(r"[a-z0-9._-]+/[a-z0-9._-]+", x) for x in bundle["in_scope"]))
+        self.assertTrue(bundle["in_scope"] and all(re.fullmatch(r"[a-z0-9][a-z0-9._-]*", x) for x in bundle["in_scope"]))
         self.assertNotIn("personal-memory-data", " ".join(bundle["in_scope"]))   # owner 2026-12-05: never in scope
 
     def test_shadow_is_off_by_default_and_has_no_end_date(self):

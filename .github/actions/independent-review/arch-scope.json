@@ -1,13 +1,8 @@
 {
-  "_about": "Repositories whose pull requests the reviewer also checks for an undocumented architecture change (owner 2026-12-05). Mirrors warpz0ne/ops config/arch-scope.json plus namma-rummy (owner 2026-12-05, arch-refresh app installed there). Bundled here so the review never fetches a private repository; a caller overrides the list with the `arch-scope` input. A repository is in scope when its owner/name is listed.",
+  "_about": "Repositories whose pull requests the reviewer also checks for an undocumented architecture change (owner 2026-12-05). This bundled default names only repositories that are public; a caller, such as a private repository, supplies its own list through the `arch-scope` input of the action. An entry is a bare repository name, which matches any owner, or owner/name. A repository is in scope when it is listed.",
   "in_scope": [
-    "warpz0ne/ops",
-    "warpz0ne/hummingbay",
-    "warpz0ne/agent-harness",
-    "warpz0ne/console",
-    "warpz0ne/roost",
-    "warpz0ne/personal-memory-kit",
-    "warpz0ne/agent-project-template",
-    "warpz0ne/namma-rummy"
+    "agent-harness",
+    "agent-project-template",
+    "personal-memory-kit"
   ]
 }

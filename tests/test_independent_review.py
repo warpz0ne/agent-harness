@@ -3,7 +3,7 @@
 The caller-supplied lists (REVIEW_SUMMARY_GLOBS, REVIEW_NEVER_SEND_GLOBS) are empty by default; tests that need them use
 the `summary_globs` and `privacy_dirs` fixtures, which put example entries on the module's lists for one test.
 """
-import importlib.util, pathlib, re
+import importlib.util, json, pathlib, re
 
 import pytest
 
@@ -2089,14 +2089,18 @@ def test_bad_block_on_fails_the_run(monkeypatch):
     assert "bad REVIEW_BLOCK_ON" in str(e.value.code)
 
 
-# ---- Architecture check (owner 2026-12-05): one reviewer-prompt section for repositories in the bundled scope -----
-def _repo(monkeypatch, name):
+# ---- Architecture check (owner 2026-12-05): one reviewer-prompt section for repositories in the scope ---------------
+def _repo(monkeypatch, name, scope=("acme/widget",), tmp_path=None):
+    """Point the check at `name`, with the bundled file replaced by a throwaway list so no real repository is named."""
     monkeypatch.setattr(ir, "REPO", name)
     monkeypatch.delenv("REVIEW_ARCH_SCOPE", raising=False)
+    if tmp_path is not None:
+        f = tmp_path / "scope.json"; f.write_text(json.dumps({"in_scope": list(scope)}))
+        monkeypatch.setattr(ir, "ARCH_SCOPE_FILE", str(f))
 
 
-def test_arch_section_only_in_the_reviewer_prompt_of_a_scoped_repo(monkeypatch):
-    _repo(monkeypatch, "warpz0ne/hummingbay")
+def test_arch_section_only_in_the_reviewer_prompt_of_a_scoped_repo(monkeypatch, tmp_path):
+    _repo(monkeypatch, "acme/widget", tmp_path=tmp_path)
     rev, tst = ir.instructions(ir.ROLE["reviewer"]), ir.instructions(ir.ROLE["tester"])
     assert ir.ARCH_SECTION in rev and rev.endswith(ir.ARCH_SECTION)
     assert ir.ARCH_SECTION not in tst and tst == f"{ir.SYSTEM}\n\n{ir.ROLE['tester']}\n\n{ir.guard()}"
@@ -2106,22 +2110,21 @@ def test_arch_section_only_in_the_reviewer_prompt_of_a_scoped_repo(monkeypatch):
         assert word in ir.ARCH_SECTION, word
 
 
-def test_arch_section_absent_outside_the_scope(monkeypatch):
-    for name in ("warpz0ne/personal-memory-data", "other/hummingbay", "warpz0ne/hummingbay-x", ""):
-        _repo(monkeypatch, name)
+def test_arch_section_absent_outside_the_scope(monkeypatch, tmp_path):
+    for name in ("acme/other", "other/widget", "acme/widget-x", ""):
+        _repo(monkeypatch, name, tmp_path=tmp_path)
         assert ir.ARCH_SECTION not in ir.instructions(ir.ROLE["reviewer"]), name
 
 
-def test_bundled_scope_is_the_ops_scope_plus_namma_rummy():
+def test_bundled_scope_lists_only_the_public_repositories():
+    """The bundle ships in a public repository, so it names public repositories only; a private repository passes
+    its own scope through the action's `arch-scope` input."""
     scope = ir.arch_scope(override="")
-    assert sorted(scope) == sorted(f"warpz0ne/{n}" for n in (
-        "ops", "hummingbay", "agent-harness", "console", "roost", "personal-memory-kit", "agent-project-template",
-        "namma-rummy"))
-    assert "warpz0ne/personal-memory-data" not in scope
+    assert sorted(scope) == ["agent-harness", "agent-project-template", "personal-memory-kit"]   # bare names match any owner
 
 
-def test_arch_scope_override_replaces_the_bundle(monkeypatch):
-    _repo(monkeypatch, "acme/widget")
+def test_arch_scope_override_replaces_the_bundle(monkeypatch, tmp_path):
+    _repo(monkeypatch, "acme/widget", tmp_path=tmp_path)
     monkeypatch.setenv("REVIEW_ARCH_SCOPE", "acme/widget\nacme/other")
     assert ir.arch_check_applies() and ir.ARCH_SECTION in ir.instructions(ir.ROLE["reviewer"])
     monkeypatch.setenv("REVIEW_ARCH_SCOPE", "Acme/Widget, x/y")                    # case-insensitive, comma or newline
@@ -2130,7 +2133,6 @@ def test_arch_scope_override_replaces_the_bundle(monkeypatch):
     assert ir.arch_check_applies()
     monkeypatch.setenv("REVIEW_ARCH_SCOPE", "acme/other")
     assert not ir.arch_check_applies()
-    _repo(monkeypatch, "warpz0ne/hummingbay")
     monkeypatch.setenv("REVIEW_ARCH_SCOPE", "acme/other")                          # the override replaces, never adds
     assert not ir.arch_check_applies() and ir.ARCH_SECTION not in ir.instructions(ir.ROLE["reviewer"])
     monkeypatch.setenv("REVIEW_ARCH_SCOPE", "none")
@@ -2154,14 +2156,14 @@ def test_bad_scope_fails_loud_never_silently_off(monkeypatch, tmp_path):
     assert "bad architecture scope" in str(e.value)
 
 
-def test_arch_scope_changes_the_state_fingerprint(monkeypatch):
-    _repo(monkeypatch, "warpz0ne/hummingbay"); on = ir.tool_config("anthropic")
-    _repo(monkeypatch, "warpz0ne/personal-memory-data"); off = ir.tool_config("anthropic")
+def test_arch_scope_changes_the_state_fingerprint(monkeypatch, tmp_path):
+    _repo(monkeypatch, "acme/widget", tmp_path=tmp_path); on = ir.tool_config("anthropic")
+    _repo(monkeypatch, "acme/other", tmp_path=tmp_path); off = ir.tool_config("anthropic")
     assert on != off          # a review recorded before the section existed is not reused as if it had it
 
 
-def test_arch_check_adds_no_model_call(monkeypatch):
-    _repo(monkeypatch, "warpz0ne/hummingbay")
+def test_arch_check_adds_no_model_call(monkeypatch, tmp_path):
+    _repo(monkeypatch, "acme/widget", tmp_path=tmp_path)
     seen = []
     monkeypatch.setattr(ir, "post", lambda url, headers, body: seen.append(url) or {
         "status": "completed", "output": [{"type": "message", "content": [{"text": "VERDICT: APPROVE"}]}]})
