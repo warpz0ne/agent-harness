@@ -1,0 +1,8 @@
+{
+  "_about": "Repositories whose pull requests the reviewer also checks for an undocumented architecture change (owner 2026-12-05). This bundled default names only repositories that are public; a caller, such as a private repository, supplies its own list through the `arch-scope` input of the action. An entry is a bare repository name, which matches any owner, or owner/name. A repository is in scope when it is listed.",
+  "in_scope": [
+    "agent-harness",
+    "agent-project-template",
+    "personal-memory-kit"
+  ]
+}

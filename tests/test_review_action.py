@@ -8,6 +8,7 @@ Text checks only (standard library; PyYAML, when installed, also parses the file
 - the script path next to the action resolves to the trusted review script, and the caller lists reach the script;
 - the shadow is off by default and has no default end date.
 """
+import json
 import re
 import unittest
 from pathlib import Path
@@ -103,6 +104,19 @@ class ReviewAction(unittest.TestCase):
                 self.assertIn("REVIEW_SUMMARY_GLOBS: ${{ inputs.summary-globs }}", step)
                 self.assertIn("REVIEW_NEVER_SEND_GLOBS: ${{ inputs.never-send-globs }}", step)
 
+    def test_arch_scope_input_reaches_the_review_and_the_shadow_and_defaults_to_the_bundle(self):
+        self.assertIn('default: ""', input_block(self.text, "arch-scope"))
+        self.assertNotIn("required: true", input_block(self.text, "arch-scope"))
+        seen = 0
+        for step in steps_of(self.text):
+            if step.startswith(("Run the independent review", "Review-model trial shadow")):
+                self.assertIn("REVIEW_ARCH_SCOPE: ${{ inputs.arch-scope }}", step)
+                seen += 1
+        self.assertEqual(seen, 2)
+        bundle = json.loads((ACTION.parent / "arch-scope.json").read_text())
+        self.assertTrue(bundle["in_scope"] and all(re.fullmatch(r"[a-z0-9][a-z0-9._-]*", x) for x in bundle["in_scope"]))
+        self.assertNotIn("personal-memory-data", " ".join(bundle["in_scope"]))   # owner 2026-12-05: never in scope
+
     def test_shadow_is_off_by_default_and_has_no_end_date(self):
         self.assertIn('default: "0"', input_block(self.text, "shadow"))
         self.assertNotRegex(self.text, r"\b20\d\d-\d\d-\d\d\b")
@@ -132,7 +146,7 @@ class ReviewAction(unittest.TestCase):
         for name in ("op-service-account-token", "op-openai-ref", "op-gemini-ref", "github-token",
                      "gov06-signoff", "builder-vendor", "review-order", "block-on", "openai-model", "gemini-model", "summary-globs",
                      "never-send-globs", "shadow", "shadow-openai-model", "shadow-gemini-model", "shadow-until",
-                     "followup-on-merged"):
+                     "followup-on-merged", "arch-scope"):
             self.assertIn(f"`{name}`", text, name)
         self.assertIn("op-openai-ref: op://<vault>/<openai-item>/credential", text)
         self.assertIn("pull_request_target", text)

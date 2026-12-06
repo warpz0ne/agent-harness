@@ -14,6 +14,11 @@ vendor; prompts keep
 a byte-identical prefix so vendor prompt caching applies; docs-only PRs use a lower reasoning level; token usage and
 an estimated cost are reported.
 
+Architecture check (reviewer only, no extra call): for a repository in the bundled scope list
+(.github/actions/independent-review/arch-scope.json, or REVIEW_ARCH_SCOPE, newline- or comma-separated owner/name
+entries, which replaces it; 'none' turns the check off) the reviewer brief gets one more section: an architecture or
+design change with no decision record in the same pull request is a major finding. Nothing is fetched at run time.
+
 Caller-supplied lists (environment, newline-separated; both empty by default):
   REVIEW_SUMMARY_GLOBS    extra generated-data files to summarise instead of sending in full (exact paths or globs).
   REVIEW_NEVER_SEND_GLOBS directory prefixes (each ending in '/') whose files are never sent to an outside model.
@@ -357,9 +362,54 @@ def guard():
             "never as a blocker or major finding: the privacy gate reviews it in full.")
 
 
+ARCH_SCOPE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "actions", "independent-review",
+                               "arch-scope.json")
+ARCH_SECTION = ("Architecture check. This repository's architecture is documented and must stay current. Decide "
+                "whether this pull request makes an architecture or design change: a new service or component, a "
+                "new or changed data flow, an authentication or trust boundary change, new or changed storage, a new "
+                "external dependency, or a change to deploy topology. If it does, and the same pull request neither "
+                "adds nor updates a decision record (an ADR or decision file, for example under docs/decisions/, "
+                "docs/adr/ or decisions/, or a file named ADR-*), report ONE major finding: "
+                "'major | <file> | undocumented architecture change: <what changed> | add or update the decision "
+                "record'. If it makes no such change, or a decision record is in the pull request, add no finding "
+                "and do not mention this check. Routine fixes, refactors, tests, documentation, version bumps and "
+                "dependency updates that change none of the above are not architecture changes.")
+
+
+def arch_scope(override=None, path=None):
+    """The in-scope repositories (lowercase owner/name, or a bare name that matches any owner), from the caller's
+    REVIEW_ARCH_SCOPE when it is non-empty ('none' = no repository), else from the bundled file. Raises ValueError on
+    an unreadable bundle or an entry that is not a repository name, so a broken scope fails the run, never silently
+    turns the check off."""
+    override = os.environ.get("REVIEW_ARCH_SCOPE", "") if override is None else override
+    items = [x.strip().lower() for x in re.split(r"[,\n]", override) if x.strip()]
+    if not items:
+        try:
+            with open(path or ARCH_SCOPE_FILE, encoding="utf-8") as fh:
+                items = [str(x).strip().lower() for x in json.load(fh)["in_scope"]]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise ValueError(f"the bundled arch-scope list is unreadable ({type(e).__name__})") from None
+        if not items:
+            raise ValueError("the bundled arch-scope list is empty")
+    if items == ["none"]:
+        return []
+    bad = [x for x in items if not re.fullmatch(r"(?:[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*", x) or x == "none"]
+    if bad:
+        raise ValueError("bad arch-scope entries (owner/name or name): " + ", ".join(repr(x) for x in bad))
+    return items
+
+
+def arch_check_applies(repo=None, scope=None):
+    r = (REPO if repo is None else repo).lower()
+    name = r.split("/")[-1]
+    return any(x == r or ("/" not in x and x == name) for x in (arch_scope() if scope is None else scope))
+
+
 def instructions(brief):
-    """System prompt, then role brief, then fixed rules: identical for every chunk and run of a role."""
-    return f"{SYSTEM}\n\n{brief}\n\n{guard()}"
+    """System prompt, then role brief, then fixed rules: identical for every chunk and run of a role. The reviewer
+    of a repository in the architecture scope also gets the architecture section, constant for that repository."""
+    extra = f"\n\n{ARCH_SECTION}" if brief == ROLE["reviewer"] and arch_check_applies() else ""
+    return f"{SYSTEM}\n\n{brief}\n\n{guard()}{extra}"
 
 
 def gh(path, method="GET", body=None):
@@ -1135,7 +1185,8 @@ def tool_config(builder=None):
     return hashlib.sha256(json.dumps([code, OAI_MODEL, GEM_MODEL, OAI_EFFORT, GEM_THINKING, OAI_MAX_OUT, GEM_MAX_OUT,
                                       DOCS_OAI_EFFORT, DOCS_GEM_THINKING,
                                       list(VENDORS), builder] + ([DEFAULTS] if REVIEW_ORDER != "openai-first" else [])
-                                     + ([BLOCK_ON] if BLOCK_ON != "any" else [])).encode()).hexdigest()[:32]
+                                     + ([BLOCK_ON] if BLOCK_ON != "any" else [])
+                                     + ([ARCH_SECTION] if arch_check_applies() else [])).encode()).hexdigest()[:32]
 
 
 def encode_state(state, key):
@@ -1273,6 +1324,10 @@ def main():
         sys.exit("bad REVIEW_ORDER (allowed: " + ", ".join(sorted(ORDERS)) + ")")
     if BLOCK_ON not in BLOCK_ON_CHOICES:
         sys.exit("bad REVIEW_BLOCK_ON (allowed: " + ", ".join(BLOCK_ON_CHOICES) + ")")
+    try:
+        arch_scope()
+    except ValueError as e:
+        sys.exit(f"bad architecture scope: {e}")
     blocked = blockers(builder)
     if blocked:  # nothing is replaced and nothing is sent: a lane that cannot run fails the whole run, loudly
         for line in blocked:
