@@ -72,6 +72,17 @@ The memory rules in this file are conditional. They apply only when the project'
 - Production deploys and migrations go only through the project's guarded deploy script (from the project template).
 - Verify once, live, after each deploy, then report once.
 
+## Apps and screens
+
+For any project that ships screens ([docs/app-ui.md](docs/app-ui.md)):
+
+- **Sign-in buttons:** use each provider's own styled button (Apple's `AppleAuthenticationButton`; Google's four-colour "G" with "Sign in with Google"), in the light or dark variant that matches the app's theme. Never restyle them in the app's brand colours.
+- **Native capabilities behind a switch:** a capability that needs a paid account or a special entitlement is gated by one app-config switch, with a config plugin that strips the entitlement when it is off, so a build without the paid team still signs.
+- **Room around the notch:** list and form screens get extra room beyond the safe-area inset, from one shared helper. Full-bleed screens (a game table, video, maps) keep their own layout.
+- **One control per action:** no duplicate buttons; an action in a menu has no second standalone button.
+- **Screens that do not fill the window:** anchor the header at the top with the content directly below it and the spare room at the bottom; never float the whole form in the middle of a large window.
+- **Check UI changes visually before pushing:** screenshots at a phone size, the smallest supported size and a desktop size, taken locally; look at every one in every theme, the light theme included, before reporting done.
+
 ## Diagrams
 
 - Diagrams are text (for example D2 or Mermaid) committed as source next to their rendered output. Never commit a hand-drawn picture as the source of truth.

@@ -208,5 +208,17 @@ class Rules(unittest.TestCase):
             self.assertIn(x, d)
 
 
+class AppRules(unittest.TestCase):
+    def test_app_and_screen_rules(self):
+        s = " ".join(read("AGENTS.base.md").split())
+        for x in ("## Apps and screens", "AppleAuthenticationButton", "Sign in with Google", "Never restyle them",
+                  "strips the entitlement", "beyond the safe-area inset", "One control per action",
+                  "anchor the header at the top", "the light theme included", "docs/app-ui.md"):
+            self.assertIn(x, s)
+        d = read("docs", "app-ui.md")
+        self.assertIn("withEntitlementsPlist", d)
+        self.assertLess(s.index("## Apps and screens"), s.index("## Diagrams"))
+
+
 if __name__ == "__main__":
     unittest.main()
