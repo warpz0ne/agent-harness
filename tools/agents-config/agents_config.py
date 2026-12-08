@@ -18,7 +18,8 @@ MAX_BYTES = 64 * 1024
 
 # section -> key -> (type, default). A default of None means the key is optional and has no value.
 SCHEMA = {
-    "harness": {"use_ours": (bool, True), "contract": (int, 1), "contract_minor_seen": (int, None), "memory_rules": (bool, False)},
+    "harness": {"use_ours": (bool, True), "contract": (int, 1), "contract_minor_seen": (int, None), "memory_rules": (bool, False),
+                "agents_merge_on_green": (bool, False)},
     "template": {"use_ours": (bool, True)},
     "memory": {"use_our_kit": (bool, False), "store": (str, ""), "contract": (int, 1), "contract_minor_seen": (int, None)},
 }
@@ -142,9 +143,10 @@ def validate(data):
 
 
 def effective(cfg):
-    """The settings that apply: memory_rules is false whenever harness.use_ours is false."""
+    """The settings that apply: memory_rules and agents_merge_on_green are false whenever harness.use_ours is false."""
     h = cfg["harness"]
-    return {"memory_rules": bool(h["use_ours"] and h["memory_rules"])}
+    return {"memory_rules": bool(h["use_ours"] and h["memory_rules"]),
+            "agents_merge_on_green": bool(h["use_ours"] and h["agents_merge_on_green"])}
 
 
 def check_config(cfg):
@@ -233,6 +235,7 @@ def main(argv=None):
             for k, v in cfg[section].items():
                 print("%s.%s: %s" % (section, k, str(v).lower() if isinstance(v, bool) else v))
         print("effective memory rules: %s" % ("on" if eff["memory_rules"] else "off"))
+        print("effective agents merge on green: %s" % ("on" if eff["agents_merge_on_green"] else "off"))
     return 0
 
 

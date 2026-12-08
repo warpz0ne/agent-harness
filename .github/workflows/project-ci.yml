@@ -1,10 +1,16 @@
-# Reusable CI for projects that consume the kit. One bundled job (`ci-ok`) so callers require a single status.
+# Reusable CI for projects that consume the kit. One required status (`ci-ok`) so callers require a single name.
 # Every check below is mandatory: there is no input that turns one off, and a check that cannot run fails the job.
 # Called from a caller job named `ci`, GitHub reports the status as `ci / ci-ok`; require exactly that name.
 #   jobs:
 #     ci:
-#       uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.5.0
+#       uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.6.0
 #       with: { test_cmd: "python3 -m pytest -q" }
+# Optional, for an expensive browser or e2e suite (lessons from a consuming project, 2026-12-08: cut CI cost):
+#   e2e_cmd runs in `e2e_shards` parallel jobs, each with E2E_SHARD (1-based) and E2E_SHARDS set; a failed share
+#   re-runs alone with "Re-run failed jobs". tools/shard-run/shard_run.py runs a share of a test list, retries a
+#   failed test once and flags it with a ::warning:: when it then passes. A pull request whose changed files all
+#   match `e2e_skip_paths` (default: docs and Markdown) does not run e2e_cmd; pushes, merge queues and manual
+#   runs always run it. The kit check, the secret scan, the model guard, lint and test_cmd run on every event.
 name: project-ci
 on:
   workflow_call:
@@ -21,10 +27,22 @@ on:
       node_version:
         type: string
         default: ''
+      e2e_cmd:
+        type: string
+        default: ''
+      e2e_shards:
+        type: number
+        default: 1
+      e2e_skip_paths:
+        type: string
+        default: '^docs/|\.md$'
+      e2e_timeout_minutes:
+        type: number
+        default: 40
 permissions:
   contents: read
 jobs:
-  ci-ok:
+  checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -80,3 +98,93 @@ jobs:
         env:
           TEST_CMD: ${{ inputs.test_cmd }}
         run: bash -euo pipefail -c "$TEST_CMD"
+
+  # Only when e2e_cmd is set: the list of shares and, on a pull request, whether the changed files need e2e at all.
+  plan:
+    if: ${{ inputs.e2e_cmd != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        name: Shares, and whether this pull request needs the e2e suite
+        env:
+          SHARDS: ${{ inputs.e2e_shards }}
+          SKIP_PATHS: ${{ inputs.e2e_skip_paths }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          case "$SHARDS" in ''|*[!0-9]*) echo "::error::e2e_shards must be a whole number from 1 to 20" >&2; exit 1;; esac
+          if [ "$SHARDS" -lt 1 ] || [ "$SHARDS" -gt 20 ]; then echo "::error::e2e_shards must be from 1 to 20" >&2; exit 1; fi
+          echo "shards=[$(seq -s, 1 "$SHARDS")]" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" != "pull_request" ] || [ -z "$SKIP_PATHS" ]; then echo "e2e=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed"
+          cat "$RUNNER_TEMP/changed"
+          # grep exits 2 on a bad pattern; that fails this job and so the gate.
+          set +e; grep -vE -- "$SKIP_PATHS" "$RUNNER_TEMP/changed" > "$RUNNER_TEMP/needs"; rc=$?; set -e
+          if [ "$rc" -gt 1 ]; then echo "::error::e2e_skip_paths is not a valid extended regular expression" >&2; exit 1; fi
+          if [ -s "$RUNNER_TEMP/needs" ]; then
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "e2e=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Every changed file matches e2e_skip_paths: this pull request does not run the e2e suite"
+          fi
+
+  e2e:
+    needs: [plan]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.e2e == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.e2e_timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    name: e2e (${{ matrix.shard }}/${{ inputs.e2e_shards }})
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ inputs.python_version }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: ${{ inputs.node_version != '' }}
+        with:
+          node-version: ${{ inputs.node_version }}
+      - name: E2E share ${{ matrix.shard }} of ${{ inputs.e2e_shards }}
+        env:
+          E2E_CMD: ${{ inputs.e2e_cmd }}
+          E2E_SHARD: ${{ matrix.shard }}
+          E2E_SHARDS: ${{ inputs.e2e_shards }}
+        run: bash -euo pipefail -c "$E2E_CMD"
+
+  # The single required status. Its verdict is inline, so a pull request's own code cannot change it.
+  ci-ok:
+    if: ${{ always() }}
+    needs: [checks, plan, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Every needed job succeeded (a pull request skips e2e only when the plan job cleared it)
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          PLAN: ${{ needs.plan.result }}
+          E2E: ${{ needs.e2e.result }}
+          NEEDS_E2E: ${{ needs.plan.outputs.e2e }}
+          E2E_ON: ${{ inputs.e2e_cmd != '' }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "checks=$CHECKS plan=$PLAN e2e=$E2E needs_e2e=$NEEDS_E2E e2e_configured=$E2E_ON event=$EVENT"
+          test "$CHECKS" = "success" || exit 1
+          if [ "$E2E_ON" != "true" ]; then exit 0; fi
+          test "$PLAN" = "success" || exit 1
+          if [ "$E2E" = "success" ]; then exit 0; fi
+          test "$E2E" = "skipped" && test "$EVENT" = "pull_request" && test "$NEEDS_E2E" = "false"

@@ -57,7 +57,17 @@ class Validate(unittest.TestCase):
 
     def test_defaults(self):
         c = self.cfg("schema: 1\n")
-        self.assertEqual(c["harness"], {"use_ours": True, "contract": 1, "memory_rules": False})
+        self.assertEqual(c["harness"], {"use_ours": True, "contract": 1, "memory_rules": False,
+                                        "agents_merge_on_green": False})
+        self.assertFalse(ac.effective(c)["agents_merge_on_green"])
+
+    def test_agents_merge_on_green_is_opt_in(self):
+        c = self.cfg("schema: 1\nharness:\n  agents_merge_on_green: true\n")
+        self.assertTrue(ac.effective(c)["agents_merge_on_green"])
+        c = self.cfg("schema: 1\nharness:\n  use_ours: false\n  agents_merge_on_green: true\n")
+        self.assertFalse(ac.effective(c)["agents_merge_on_green"])
+        with self.assertRaises(ac.ConfigError):
+            self.cfg("schema: 1\nharness:\n  agents_merge_on_green: yes\n")
         self.assertEqual(c["memory"], {"use_our_kit": False, "store": "", "contract": 1})
         self.assertEqual(c["template"], {"use_ours": True})
 
