@@ -11,6 +11,7 @@ A consuming project keeps an `agents.yml` file at its root. The agent-project-te
 - `harness.contract` is the major version of the harness rules contract that the project supports.
 - `harness.contract_minor_seen` is optional and records the newest minor version the project has read the release notes for.
 - `harness.memory_rules` switches the memory rules on or off. When `harness.use_ours` is false, this key is ignored and counts as false.
+- `harness.agents_merge_on_green` is the owner's opt-in, default false, that lets an agent merge a pull request once `tools/merge-gate` reports every required check SUCCESS on its exact head, never with `--admin`. It is not a memory setting; see [ci-and-merge.md](ci-and-merge.md). When `harness.use_ours` is false it counts as false.
 - `template.use_ours` says whether the project was stamped from the project template and pins it at `.kit/template`.
 - `memory.use_our_kit` says whether the project pins the personal memory kit at `.kit/memory` to get tools for its store.
 - `memory.store` names the memory store repository as `owner/name`. It is required when the memory rules are on, and empty otherwise.

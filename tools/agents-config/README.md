@@ -25,11 +25,12 @@ memory:
   contract: 1
 ```
 
-The keys `harness.contract_minor_seen` and `memory.contract_minor_seen` are optional. Missing keys take these defaults: `harness.use_ours` true, `harness.contract` 1, `harness.memory_rules` false, `template.use_ours` true, `memory.use_our_kit` false, `memory.store` empty, and `memory.contract` 1. Unknown keys and a `schema` other than 1 are errors.
+The keys `harness.contract_minor_seen` and `memory.contract_minor_seen` are optional. Missing keys take these defaults: `harness.use_ours` true, `harness.contract` 1, `harness.memory_rules` false, `harness.agents_merge_on_green` false, `template.use_ours` true, `memory.use_our_kit` false, `memory.store` empty, and `memory.contract` 1. Unknown keys and a `schema` other than 1 are errors.
 
 ## Rules
 
-- When `harness.use_ours` is false, `harness.memory_rules` is ignored and the effective memory rules are off.
+- When `harness.use_ours` is false, `harness.memory_rules` and `harness.agents_merge_on_green` are ignored and count as false.
+- `harness.agents_merge_on_green` is the owner's opt-in that lets an agent merge a pull request once every required check is SUCCESS on its head ([docs/ci-and-merge.md](../../docs/ci-and-merge.md)). Off, the base rule stands: never merge your own pull request.
 - When the effective memory rules are on, `memory.store` is required and must look like `owner/name`.
 - A directory without an `agents.yml` file passes `check`, because projects without the file keep the legacy behaviour. The command `show` fails there.
 

@@ -27,7 +27,8 @@ The memory rules in this file are conditional. They apply only when the project'
 - **Merges without the owner:** a pull request that implements an owner-approved spec or decision, once its gates pass: required CI green, and a reviewer APPROVE plus a tester PASS (other vendors) on the **exact head commit**.
 - **Review runs in CI:** every repository that can hold the review credential runs the reviewer and the tester as its `independent-review` workflow (`.github/actions/independent-review` on `pull_request_target`, pinned by commit, failing closed), and `independent-review` is a required check next to the CI gate. A manual sign-off from a review lane is allowed only before that workflow is installed or where it cannot run at all (no credential can be stored there), and the pull request says why; once the check is required, a failed or blocked review is fixed and re-run, never replaced by a manual sign-off.
 - **Memory pull requests** (only when memory rules are on) follow [docs/owner-memory-contract.md](docs/owner-memory-contract.md): the store's merge setting decides whether the owner's approval is needed, and changes to its gate files always need it.
-- **Nobody pushes to the default branch.** Never merge your own pull request.
+- **Nobody pushes to the default branch.** Never merge your own pull request. The one exception is the owner's opt-in: when the project's `agents.yml` sets `harness.agents_merge_on_green: true` (default false), an agent may merge a pull request that is ready (not a draft), has no conflicts and no owner hold, once `tools/merge-gate` reports every required check of the ruleset with a SUCCESS conclusion on the exact head commit. Then merge with `--match-head-commit` on that sha, never with `--admin` or any bypass.
+- **Merge tooling waits for every required check.** Any script that merges "when checks pass" reads the required checks from the branch's ruleset and waits until each one has a SUCCESS conclusion on the head commit ([docs/ci-and-merge.md](docs/ci-and-merge.md)). A gate job such as `ci-ok` reports late in a run, so a script that only looks at the checks already reported merges too early.
 - **PR size is a heuristic.** Size each PR to what is reviewable, testable and maintainable; about 300 lines is a guide, not a limit.
 
 ## Autonomy and closing the gap
@@ -54,8 +55,11 @@ The memory rules in this file are conditional. They apply only when the project'
 
 - Quality and security are never traded for cost. Efficiency comes from not repeating work, never from doing less of it.
 - **Bundle:** plan the order of work for the fewest PRs and CI runs; fold docs and follow-ups into a PR already going out.
-- **Push once:** run tests locally first; iterate as a draft; every push is a CI run.
-- **Re-run only the failure:** never re-run CI for a draft; re-run only failed jobs, once; if the second attempt fails, report instead of retrying. Never close and reopen a PR or push an empty commit to retrigger CI.
+- **Push once:** every push starts a CI run. Before pushing, know that, run the tests locally first, and batch related changes into one PR; iterate as a draft.
+- **One combined PR:** prefer one PR that carries several related changes over several PRs that each need their own run.
+- **State the cost first:** before a step that starts CI, a model review or other paid work, say what it will cost (which jobs, about how many minutes or tokens).
+- **Re-run only the failure:** when a check fails, reproduce only that check locally first. Then use "Re-run failed jobs", once, never a re-run of the whole workflow; if the second attempt fails, report instead of retrying. Never re-run CI for a draft. Never close and reopen a PR or push an empty commit to retrigger CI.
+- **Split and skip the expensive suites:** run a long browser or e2e suite as parallel shares so a failure re-runs only its share, retry a failed test once and flag it as flaky instead of hiding it, and let a PR that touches only docs or Markdown skip those suites. Pushes to the default branch and deploys always run everything ([docs/ci-and-merge.md](docs/ci-and-merge.md)).
 - **Review once, then incrementally:** after a fix, re-review only the changed files plus anything a finding names.
 - **Transient vendor errors are not findings:** wait and retry the failed part only. On a spend cap or quota error, report it and use judgment; budgets are judgment calls, not hard stops.
 - **Keep prompts cacheable:** fixed parts first, in the same order every time; the diff last.
