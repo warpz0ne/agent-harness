@@ -2,15 +2,18 @@
 """Independent PR review by outside AI vendors (reviewer and tester), for any repository that calls the action.
 
 Reviewer = OpenAI, tester = Gemini by default: vendors independent of the authoring agent (REVIEW_BUILDER_VENDOR,
-default anthropic). Nothing ever switches vendor: when a vendor's key is missing, when the builder's own company holds
-a role, or when a vendor hits a limit (quota, credit or rate-limit), the run is BLOCKED (exit 3) and says which.
+default anthropic). When a vendor's key is missing or the builder's own company holds a role, the run is BLOCKED
+(exit 3) and says which. Credit fallback (owner rule 2026-12-10, replacing the earlier never-switch rule for this one
+case): when a lane's vendor fails for lack of credit (a 'credit' or 'quota' limit), the lane moves to the next lane in
+FALLBACK_LANES (xAI) when that vendor has a key (XAI_API_KEY), is not the builder's company and has not worked on the
+other role, so the reviewer and the tester stay two different companies; one LIMIT line records each move. With no
+such lane left, and on a rate-limit (a wait, not a lack of credit), the run is BLOCKED as before.
 Runs from the base branch (the trusted copy of this script); it never checks out or executes PR code.
 The diff is read through the GitHub REST API.
 Cost controls: pinned generated data, lockfiles, binary and media files on the trusted lists below are sent as a
 one-line summary (lockfiles as a digest without hashes);
 re-runs send only files whose patch changed, and after a vendor error only the parts that errored (signed state in
-the bot's own comment, fail closed to a full review); a limit stops the run (BLOCKED) and nothing is sent to another
-vendor; prompts keep
+the bot's own comment, fail closed to a full review); a limit with no fallback lane stops the run (BLOCKED); prompts keep
 a byte-identical prefix so vendor prompt caching applies; docs-only PRs use a lower reasoning level; token usage and
 an estimated cost are reported.
 
@@ -33,7 +36,8 @@ REVIEW_BLOCK_ON (default "major"): with "major", a negative verdict (REQUEST CHA
 rated minor counts as a pass: the sign-off is APPROVE / PASS and the minors are listed under "Minor findings, follow
 up, not blocking". A negative verdict with no rated finding, or with a finding-shaped line carrying no rating, still
 blocks. With "any", every negative verdict blocks (the earlier rule). Any other value fails the run.
-Exit 3 = BLOCKED: a vendor key is missing, the builder holds a role, or a vendor hit a limit (no override applies).
+Exit 3 = BLOCKED: a vendor key is missing, the builder holds a role, or a vendor hit a limit that no fallback lane could
+take (no override applies).
 Stdlib only. API keys come from environment variables and are never printed.
 """
 import base64, difflib, hashlib, hmac, http.client, json, os, re, secrets, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
@@ -45,14 +49,18 @@ OAI = os.environ.get("OPENAI_API_KEY", "")
 GEM = os.environ.get("GEMINI_API_KEY", "")
 OAI_MODEL = os.environ.get("REVIEW_OPENAI_MODEL", "gpt-5.5")
 GEM_MODEL = os.environ.get("REVIEW_GEMINI_MODEL", "gemini-4-carbon")
+XAI = os.environ.get("XAI_API_KEY", "")            # optional: with no key the credit fallback lane is simply not there
+XAI_MODEL = os.environ.get("REVIEW_XAI_MODEL", "grok-4.7")
+XAI_URL = "https://api.x.ai/v1/chat/completions"
 BOT_LOGIN = os.environ.get("BOT_LOGIN", "github-actions[bot]")   # only this author's marker comment is updated
 CHUNK = 150_000          # each model call reviews at most this many characters
 ROLES = ("reviewer", "tester")
 EXIT_QUOTA = 3           # BLOCKED: a vendor is missing or limited (run.sh passes it through)
 EXIT_HEAD_MOVED = 4      # the pull request's head changed while it was being reviewed: nothing is posted or signed
-# ---- Vendors (fixed per role; nothing ever switches) -------------------------------------------------------------
-# REVIEW_ORDER only assigns the two roles. A role whose vendor has no key, or is the builder's company, or hits a
-# limit makes the run BLOCKED; no other vendor takes its place.
+# ---- Vendors (fixed per role; a lane moves only when its vendor runs out of credit) --------------------------------
+# REVIEW_ORDER only assigns the two roles. A role whose vendor has no key, or is the builder's company, makes the run
+# BLOCKED; no other vendor takes its place. A role whose vendor fails for lack of credit ('credit' or 'quota') moves to
+# the first usable lane in FALLBACK_LANES (owner rule 2026-12-10); a rate-limit never moves a lane.
 #   openai-first (default): reviewer OpenAI, tester Gemini.
 #   gemini-first:           reviewer Gemini, tester OpenAI.
 ORDERS = {"openai-first": (("openai", "gemini"), {"reviewer": "openai", "tester": "gemini"}),
@@ -60,7 +68,12 @@ ORDERS = {"openai-first": (("openai", "gemini"), {"reviewer": "openai", "tester"
 REVIEW_ORDER = (os.environ.get("REVIEW_ORDER") or "openai-first").strip().lower()
 VENDORS, DEFAULTS = ORDERS.get(REVIEW_ORDER, ORDERS["openai-first"])   # main() refuses an unknown REVIEW_ORDER
 DEFAULTS = dict(DEFAULTS)
-MODELS = {"openai": OAI_MODEL, "gemini": GEM_MODEL}
+# Credit fallback lanes, in order: never a default lane's vendor and never Anthropic (the usual builder). A lane is
+# usable only with its key; fallback_lane() also skips the builder's company and every vendor of the other role.
+FALLBACK_LANES = ("xai",)
+CREDIT_FALLBACK_KINDS = ("credit", "quota")      # a lack of credit; a rate-limit is a wait and never moves a lane
+KNOWN_VENDORS = VENDORS + FALLBACK_LANES
+MODELS = {"openai": OAI_MODEL, "gemini": GEM_MODEL, "xai": XAI_MODEL}
 # What a negative verdict needs to block: "major" (default; a negative verdict whose findings are all minor passes)
 # or "any" (every negative verdict blocks). main() refuses anything else.
 BLOCK_ON_CHOICES = ("major", "any")
@@ -300,6 +313,8 @@ GEM_MAX_OUT = _int(os.environ.get("REVIEW_GEMINI_MAX_OUTPUT_TOKENS"), 16000, 200
 DOCS_OAI_EFFORT = _choice(os.environ.get("REVIEW_DOCS_OPENAI_EFFORT"), OAI_LEVELS, "low")
 DOCS_GEM_THINKING = _choice(os.environ.get("REVIEW_DOCS_GEMINI_THINKING_LEVEL"), GEM_LEVELS, "low")
 EFFORT = {"openai": OAI_EFFORT, "gemini": GEM_THINKING}   # this run's levels (main() lowers them for docs-only PRs)
+# xAI Chat Completions (the credit fallback lane): `max_tokens` caps the reply; no reasoning-effort field is sent.
+XAI_MAX_OUT = _int(os.environ.get("REVIEW_XAI_MAX_OUTPUT_TOKENS"), 16000, 2000, 128000)
 # Incremental re-review: at most this many incremental (or reused/resumed) runs in a row, then a full review.
 MAX_INCREMENTAL = _int(os.environ.get("REVIEW_MAX_INCREMENTAL"), 3, 0, 10)
 # List prices in USD per 1M tokens (input, cached input, output incl. reasoning), for the ESTIMATE only.
@@ -308,8 +323,8 @@ MAX_INCREMENTAL = _int(os.environ.get("REVIEW_MAX_INCREMENTAL"), 3, 0, 10)
 # Gemini 4 list prices doubled on 2026-12-01 (carbon and argon).
 MODEL_PRICES = {"gpt-5.5": (5.0, 0.5, 30.0), "gpt-6.1-sol": (2.0, 0.1, 10.0), "gpt-6.2-sol": (2.0, 0.2, 10.0),
                 "gemini-3.1-pro-preview": (2.0, 0.2, 12.0), "gemini-4-carbon": (4.0, 0.4, 20.0),
-                "gemini-4-argon": (4.0, 0.4, 20.0)}
-FALLBACK_PRICES = {"openai": (5.0, 0.5, 30.0), "gemini": (2.0, 0.2, 12.0)}
+                "gemini-4-argon": (4.0, 0.4, 20.0), "grok-4.7": (3.0, 0.75, 15.0)}   # grok-4.7: (unverified)
+FALLBACK_PRICES = {"openai": (5.0, 0.5, 30.0), "gemini": (2.0, 0.2, 12.0), "xai": (3.0, 0.75, 15.0)}
 
 
 def model_prices(vendor, model):
@@ -318,7 +333,8 @@ def model_prices(vendor, model):
 
 
 PRICES = {"openai": _prices(os.environ.get("REVIEW_OPENAI_PRICES"), model_prices("openai", OAI_MODEL)),
-          "gemini": _prices(os.environ.get("REVIEW_GEMINI_PRICES"), model_prices("gemini", GEM_MODEL))}
+          "gemini": _prices(os.environ.get("REVIEW_GEMINI_PRICES"), model_prices("gemini", GEM_MODEL)),
+          "xai": _prices(os.environ.get("REVIEW_XAI_PRICES"), model_prices("xai", XAI_MODEL))}
 
 # ---- Prompts: fixed prefix first, byte-identical across chunks and runs (vendor prompt caching) -----------------
 SYSTEM = ("You are an outside AI reviewer of one GitHub pull request. You read a diff; you never run code. "
@@ -444,7 +460,8 @@ SPEND_WORDS = re.compile(r"spend(?:ing)?[\s_-]*(?:cap|limit)", re.I)
 def limit_kind(code, body, vendor=""):
     """Classify an HTTP error as a vendor limit, or None for an ordinary error. In this order:
     an oversized request (413, or a body saying the request is too large) -> None, never a limit;
-    402 -> credit; 403 -> credit only when the body names credits, billing, prepayment or payment, else None; any other code but 429 -> None. A 429, first match wins: per-day wording (per day,
+    402 -> credit; 403 -> credit only when the body names credits, billing, prepayment or payment (or, for xAI, a
+    spending limit), else None; any other code but 429 -> None. A 429, first match wins: per-day wording (per day,
     PerDay, RPD, TPD) -> quota (also when per-minute wording is there too: fails safe); per-minute wording (per
     minute, PerMinute, TPM, RPM) -> rate-limit; insufficient_quota -> quota; credit wording -> credit; a spend cap -> quota; RESOURCE_EXHAUSTED with none of those details -> rate-limit, even if it
     says "check quota"; any other quota word -> quota; anything else (no body included) -> rate-limit. 'rate-limit'
@@ -452,7 +469,7 @@ def limit_kind(code, body, vendor=""):
     body = body or ""
     if code == 413 or TOO_LARGE.search(body):
         return None
-    credit = bool(CREDIT_WORDS.search(body))
+    credit = bool(CREDIT_WORDS.search(body) or (vendor == "xai" and SPEND_WORDS.search(body)))
     if code == 402:
         return "credit"
     if code == 403:
@@ -476,7 +493,7 @@ def limit_kind(code, body, vendor=""):
 
 def vendor_of(url):
     host = urllib.parse.urlsplit(url).hostname or ""
-    return ("openai" if host == "api.openai.com"
+    return ("openai" if host == "api.openai.com" else "xai" if host == "api.x.ai"
             else "gemini" if host == "generativelanguage.googleapis.com" else "")
 
 
@@ -547,7 +564,7 @@ USAGE = {}
 
 def reset_usage():
     USAGE.clear()
-    USAGE.update({v: {"in": 0, "cached": 0, "out": 0, "calls": 0} for v in VENDORS})
+    USAGE.update({v: {"in": 0, "cached": 0, "out": 0, "calls": 0} for v in KNOWN_VENDORS})
 
 
 reset_usage()
@@ -622,12 +639,35 @@ def gemini(system, data):
     return "".join(p.get("text", "") for c in cands[:1] for p in (c.get("content") or {}).get("parts", []))
 
 
+def xai(system, data):
+    """xAI through its OpenAI-compatible Chat Completions API (the credit fallback lane)."""
+    r = post(XAI_URL, {"Authorization": f"Bearer {XAI}"},
+             {"model": XAI_MODEL, "messages": [{"role": "system", "content": instructions(system)},
+                                               {"role": "user", "content": framed(data)}],
+              "max_tokens": XAI_MAX_OUT})
+    u = _d(r.get("usage"))
+    _add_usage("xai", _n(u.get("prompt_tokens")), _n(_d(u.get("prompt_tokens_details")).get("cached_tokens")),
+               _n(u.get("completion_tokens")))
+    choices = r.get("choices") if isinstance(r.get("choices"), list) else []
+    first = _d(choices[0]) if choices else {}
+    if not choices or first.get("finish_reason") != "stop":     # 'length', content filter, ... or no choice: fail closed
+        raise Incomplete(f"xai finish_reason {_word(first.get('finish_reason') if choices else 'none')}")
+    content = _d(first.get("message")).get("content")
+    return content if isinstance(content, str) else ""
+
+
 def key_for(vendor):
-    return {"openai": OAI, "gemini": GEM}[vendor]
+    return {"openai": OAI, "gemini": GEM, "xai": XAI}[vendor]
 
 
 def vendor_fn(vendor):
-    return {"openai": openai, "gemini": gemini}[vendor]
+    return {"openai": openai, "gemini": gemini, "xai": xai}[vendor]
+
+
+def fallback_lane(builder, avoid):
+    """The first lane in FALLBACK_LANES that has a key, is not the builder's company and is not in `avoid` (the vendors
+    of the other role, and every vendor that already hit a limit this run); None when no lane is left."""
+    return next((v for v in FALLBACK_LANES if key_for(v) and v != builder and v not in avoid), None)
 
 
 def blockers(builder):
@@ -729,7 +769,7 @@ def chunks(parts, size=CHUNK):
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 
-VENDOR_IDS = {"openai": "openai-" + OAI_MODEL, "gemini": "google-" + GEM_MODEL}
+VENDOR_IDS = {"openai": "openai-" + OAI_MODEL, "gemini": "google-" + GEM_MODEL, "xai": "xai-" + XAI_MODEL}
 AGENT_IDS = {r: VENDOR_IDS[DEFAULTS[r]] for r in ROLES}    # the default identities; signoff() names the real ones
 
 
@@ -1183,8 +1223,8 @@ def tool_config(builder=None):
     except OSError:
         code = "unknown"
     return hashlib.sha256(json.dumps([code, OAI_MODEL, GEM_MODEL, OAI_EFFORT, GEM_THINKING, OAI_MAX_OUT, GEM_MAX_OUT,
-                                      DOCS_OAI_EFFORT, DOCS_GEM_THINKING,
-                                      list(VENDORS), builder] + ([DEFAULTS] if REVIEW_ORDER != "openai-first" else [])
+                                      DOCS_OAI_EFFORT, DOCS_GEM_THINKING, XAI_MODEL, XAI_MAX_OUT,
+                                      list(VENDORS), list(FALLBACK_LANES), builder] + ([DEFAULTS] if REVIEW_ORDER != "openai-first" else [])
                                      + ([BLOCK_ON] if BLOCK_ON != "any" else [])
                                      + ([ARCH_SECTION] if arch_check_applies() else [])).encode()).hexdigest()[:32]
 
@@ -1200,7 +1240,7 @@ def _hashmap(x):
 
 def _vendor_map(x):
     """The optional per-role vendor record: {role: [vendor, ...]} with known vendor names only."""
-    return isinstance(x, dict) and all(r in ROLES and isinstance(vs, list) and all(v in VENDORS for v in vs)
+    return isinstance(x, dict) and all(r in ROLES and isinstance(vs, list) and all(v in KNOWN_VENDORS for v in vs)
                                        for r, vs in x.items())
 
 
@@ -1407,8 +1447,11 @@ def main():
         replies = {r: [prev["done_text"][r]] if prev["done_text"][r] else [] for r in ROLES}   # kept verdicts
     ok_names, bad_names = {r: set() for r in ROLES}, {r: set() for r in ROLES}
     stopped = None
-    cur = dict(DEFAULTS)                         # each role keeps its own vendor for the whole run
-    limits = []                                  # LIMIT lines: the vendor that hit a limit and that nothing was switched
+    cur = dict(DEFAULTS)                         # each role keeps its vendor unless it runs out of credit (fallback)
+    limits = []                                  # LIMIT lines: each vendor that hit a limit, and where its lane went
+    exhausted = set()                            # vendors that hit a limit this run: never picked again
+    moved = {r: False for r in ROLES}            # True once a role's lane moved to a fallback lane this run
+    prior = {r: state_vendors(prev, r) if prev is not None else [] for r in ROLES}   # vendors of kept verdicts
     used = {r: [] for r in ROLES}                # vendors whose replies this run produced, per role, in order
     tried = {r: [] for r in ROLES}               # vendors called for the role this run, whatever the outcome
     by_role = {r: {} for r in ROLES}             # token usage per role and vendor (vendors with a successful call)
@@ -1440,22 +1483,40 @@ def main():
                 bad_names[role] |= names; continue                 # never tried: not completed
             ctx = (f"{head}{notes[role]}\n\nAll changed files in this PR:\n{file_lists[role]}\n\n"
                    f"Part {i+1} of {len(groups[role])}.\nDIFF (this part):\n{text}")
-            v = cur[role]
-            try:
-                replies[role].append(call(role, v, ctx)); ok_names[role] |= names
-                if v not in used[role]:
-                    used[role].append(v)
-                continue
-            except VendorLimit as e:
-                # BLOCKED: no other vendor takes over, and no further part is sent for either role.
-                limits.append(f"LIMIT: {v} {role} {e.kind} — BLOCKED, nothing switched to another vendor")
-                replies[role].append(f"ERROR: vendor quota ({e.kind})")
-                stopped = (role, v, e.kind)
-            except Incomplete as e:
-                replies[role].append(f"ERROR: incomplete reply: {e}")   # truncated/empty: fails closed
-            except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, KeyError, ValueError) as e:
-                replies[role].append(f"ERROR: {type(e).__name__}")   # recorded; fails the check, never crashes it
-            bad_names[role] |= names
+            answered = False
+            while True:
+                v = cur[role]
+                try:
+                    reply = call(role, v, ctx)
+                except VendorLimit as e:
+                    exhausted.add(v)
+                    nv = None
+                    if e.kind in CREDIT_FALLBACK_KINDS:
+                        # Owner rule 2026-12-10: a lane that runs out of credit moves to the next lane, never to a
+                        # vendor of the other role (the two roles stay two companies) and never to the builder's.
+                        o = other[role]
+                        nv = fallback_lane(builder, exhausted | {cur[o]} | set(tried[o]) | set(used[o]) | set(prior[o]))
+                    if nv is not None:
+                        limits.append(f"LIMIT: {v} {role} {e.kind} — moved to {nv}, the next lane (credit fallback)")
+                        cur[role], moved[role] = nv, True
+                        continue                                    # the same part again, on the next lane
+                    # BLOCKED: no lane is left (or a rate-limit, which never moves), and no further part is sent.
+                    limits.append(f"LIMIT: {v} {role} {e.kind} — BLOCKED, "
+                                  + ("no other lane left" if moved[role] else "nothing switched to another vendor"))
+                    replies[role].append(f"ERROR: vendor quota ({e.kind})")
+                    stopped = (role, v, e.kind)
+                except Incomplete as e:
+                    replies[role].append(f"ERROR: incomplete reply: {e}")   # truncated/empty: fails closed
+                except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, KeyError, ValueError) as e:
+                    replies[role].append(f"ERROR: {type(e).__name__}")   # recorded; fails the check, never crashes it
+                else:
+                    replies[role].append(reply); ok_names[role] |= names
+                    if v not in used[role]:
+                        used[role].append(v)
+                    answered = True
+                break
+            if not answered:
+                bad_names[role] |= names
     labels = {l["name"] for l in pr.get("labels", [])}
     # Stale override: a new push needs a new one. Only on the push's first run: a re-run of that same run (after the
     # owner adds the label and a reason for this head) keeps the label. The reason is bound to the head sha either way.
@@ -1471,9 +1532,10 @@ def main():
                        "reviewed as text and may not be summarized: " + ", ".join(bad_bin[:10]))
         failed = failed or not override
     if stopped:
-        reasons.append(f"BLOCKED: the {stopped[0]} lane's vendor {stopped[1]} hit a limit ({stopped[2]}); nothing was "
-                       "switched to another vendor and no other part was tried. Re-run after the limit clears "
-                       "(only the missing parts are sent)")
+        reasons.append(f"BLOCKED: the {stopped[0]} lane's vendor {stopped[1]} hit a limit ({stopped[2]}); "
+                       + ("no other lane was left" if moved[stopped[0]] else "nothing was switched to another vendor")
+                       + " and no other part was tried. Re-run after the limit clears, or once a fallback lane has a "
+                       "key (only the missing parts are sent)")
     # Who produced each role's verdicts: every verdict carried forward (reuse, incremental, resume) keeps the vendors
     # recorded with it, and this run's vendors are added. The shared-vendor check and the sign-off IDs use this union.
     carried = {r: (state_vendors(prev, r) if prev is not None and (mode in ("reuse", "incremental")
@@ -1574,7 +1636,9 @@ def main():
     print(f"independent-review: {status}; mode={mode}; blocking reasons={len(reasons)}")
     print(f"independent-review status: {status}", file=sys.stderr)
     if stopped:
-        print("independent-review: BLOCKED: a vendor hit a limit; nothing was switched to another vendor. Re-run after the limit clears.", file=sys.stderr)
+        print("independent-review: BLOCKED: a vendor hit a limit; "
+              + ("no other lane was left" if moved[stopped[0]] else "nothing was switched to another vendor")
+              + ". Re-run after the limit clears.", file=sys.stderr)
         sys.exit(EXIT_QUOTA)
     sys.exit(1 if failed else 0)
 
