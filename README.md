@@ -51,14 +51,14 @@ Projects normally get the harness through [agent-project-template](https://githu
 
 ```bash
 git submodule add -b stable https://github.com/warpz0ne/agent-harness .kit/harness
-git -C .kit/harness checkout v0.6.0
+git -C .kit/harness checkout v0.6.1
 ```
 
 The `stable` branch moves only to release tags, and `.gitmodules` records `branch = stable`. Dependabot's `gitsubmodule` updater therefore opens a bump pull request only when a release lands.
 
 - A project describes its choices in an `agents.yml` file at its root, which the project template renders. It says whether the project uses this harness, whether it was stamped from the project template, whether it pins the memory kit, and whether the memory rules are on. Only the memory link and the overlay are optional. The safety core in `AGENTS.base.md` is always on. See [docs/owner-memory-contract.md](docs/owner-memory-contract.md) and [tools/agents-config](tools/agents-config/README.md).
 - Your project's `AGENTS.md` tells agents to load `.kit/harness/AGENTS.base.md` first, then the rest of `AGENTS.md`.
-- CI: `uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.6.0`. Inputs: `test_cmd`, `lint_cmd`, `python_version` (default 3.12), `node_version`, and for an expensive suite `e2e_cmd`, `e2e_shards` (default 1), `e2e_skip_paths` (default `^docs/|\.md$`) and `e2e_timeout_minutes` (default 40); see [docs/ci-and-merge.md](docs/ci-and-merge.md). The kit check, the gitleaks secret scan and the model guard always run; no input turns them off, and a check that cannot run fails the job. Require the exact status name `ci / ci-ok` when the caller job is named `ci` (GitHub shows a reusable-workflow job as `<caller job> / ci-ok`; a caller job with another name gives `<name> / ci-ok`). A project that does not use this harness renders a local job and requires the plain name `ci-ok`.
+- CI: `uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.6.1`. Inputs: `test_cmd`, `lint_cmd`, `python_version` (default 3.12), `node_version`, and for an expensive suite `e2e_cmd`, `e2e_shards` (default 1), `e2e_skip_paths` (default `^docs/|\.md$`) and `e2e_timeout_minutes` (default 40); see [docs/ci-and-merge.md](docs/ci-and-merge.md). The kit check, the gitleaks secret scan and the model guard always run; no input turns them off, and a check that cannot run fails the job. Require the exact status name `ci / ci-ok` when the caller job is named `ci` (GitHub shows a reusable-workflow job as `<caller job> / ci-ok`; a caller job with another name gives `<name> / ci-ok`). A project that does not use this harness renders a local job and requires the plain name `ci-ok`.
 - `python3 .kit/harness/scripts/kit_check.py` reads `agents.yml` and fails when a kit the project chose is missing, or when a kit's contract major version differs from the one the project supports. Without an `agents.yml` file it requires `.kit/harness` and `.kit/template` as before. Run it at session start and in CI.
 - Dependabot (`gitsubmodule` and `github-actions` ecosystems) opens bump PRs when a release lands. Pin a tag; never track `main`.
 - Nothing under `.kit/` is edited in place. There are no overlays and no vendored copies.
