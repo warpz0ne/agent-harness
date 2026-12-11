@@ -183,6 +183,7 @@ def load(base):
     with open(base + ".json") as f: return json.load(f)
 
 def main(argv):
+    """Command-line entry point for `emit`, `show` and `--open`; returns the exit code described in the module docstring."""
     if argv[:1] == ["emit"]:
         p = P(prog="runstatus emit"); p.add_argument("repo"); p.add_argument("pr"); p.add_argument("stage")
         for k in ("head", "card", "ledger-line", "stop-code", "merge-sha", "note"): p.add_argument("--" + k)

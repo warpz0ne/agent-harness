@@ -44,6 +44,7 @@ def strip_comment(line):
 
 
 def scalar(raw, lineno):
+    """One scalar value: a quoted or bare string, true, false or a whole number. Raises ConfigError on lists and anchors."""
     v = raw.strip()
     if v == "":
         return ""
@@ -162,6 +163,7 @@ def check_config(cfg):
 
 
 def read_text(path):
+    """Read a file of at most MAX_BYTES as UTF-8 text. Raises ConfigError naming only the file's base name."""
     try:
         with open(path, "rb") as f:
             raw = f.read(MAX_BYTES + 1)
@@ -203,6 +205,7 @@ def flat_values(text, keys):
 
 
 def main(argv=None):
+    """Command-line entry point for `check` and `show`. Returns 0 when valid, 1 when invalid, 2 on a usage error."""
     ap = argparse.ArgumentParser(prog="agents_config", description="Read and validate agents.yml.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check")

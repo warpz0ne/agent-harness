@@ -38,6 +38,7 @@ def kit_dir(rel):
 
 
 def version(root, rel):
+    """The kit's `git describe --tags --always` output for a checked path, or None when git cannot tell."""
     d = os.path.join(root, kit_dir(rel))
     try:
         r = subprocess.run(["git", "-C", d, "describe", "--tags", "--always"], capture_output=True, text=True, timeout=20)
@@ -85,6 +86,7 @@ def contract_check(root, kit, key, section_cfg, label):
 
 
 def copier_check(root, cfg):
+    """Compare the choices recorded in .copier-answers.yml (when present) with agents.yml. Returns a list of problems."""
     p = os.path.join(root, ".copier-answers.yml")
     if not os.path.isfile(p):
         return []
@@ -119,6 +121,7 @@ def check_choices(root, cfg, paths=None):
 
 
 def main(argv=None):
+    """Command-line entry point. Prints the report to stdout and problems to stderr; returns 1 on any problem, else 0."""
     ap = argparse.ArgumentParser(description="Fail if a required kit submodule is missing or empty.")
     ap.add_argument("--root", default=os.getcwd())
     ap.add_argument("--paths", nargs="+", default=None)

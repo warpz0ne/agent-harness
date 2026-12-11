@@ -78,6 +78,7 @@ def check(ledger, state_path):
     for m in w: print("ledger-guard WARN: " + m, file=sys.stderr)
     save(state_path, {"count": len(lines), "hashes": hashes, "cards": cards, "known_dups": sorted(known), "tail_ok": tail})
 def config():
+    """The harness config as a dict ({} when absent). A malformed file is ignored with one stderr line."""
     path = os.environ.get("HARNESS_CONFIG") or os.path.expanduser("~/.harness/config.json")
     try:
         with open(path) as fh: c = json.load(fh)
@@ -90,6 +91,7 @@ def setting(env, key, default, cfg):
     v = os.environ.get(env) or cfg.get(key)
     return os.path.expanduser(v if isinstance(v, str) and v else default)
 def main(argv=None):
+    """Command-line entry point for `check`. Warnings go to stderr; the return value is always 0."""
     cfg = config()
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0]); p.add_argument("cmd", choices=["check"])
     p.add_argument("--ledger", default=setting("LEDGER_GUARD_LEDGER", "ledger", "~/.harness/approvals/ledger.jsonl", cfg))
