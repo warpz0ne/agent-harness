@@ -53,7 +53,8 @@ The file is only the DEFAULT ORDER, never a state: nothing here writes it or sto
 push, re-run or new head) starts again at the first entry of each list; a fallback lasts for that one run and head. A
 kept result from an earlier run is built on only when the role's first entry signed it (kept_result_usable); one a
 fallback entry signed is never carried over. A vendor call that does not finish within REVIEW_VENDOR_TIMEOUT seconds
-(default 600, the whole call, not just one socket read) is a timeout: never retried, it fails the entry. The comment's
+(default 600, the whole call, not just one socket read) is a timeout: never retried, it fails the entry. Without a
+routing file none of this applies: a socket timeout is retried like any dropped connection, as before. The comment's
 'Routing' block lists each fallback (which model failed, why, which took over) or says no fallback was needed.
 Stdlib only. API keys come from environment variables and are never printed.
 """
@@ -530,8 +531,8 @@ def _error_body(e):
 
 class VendorTimeout(TimeoutError):
     """A vendor call that did not answer in time: a socket timeout (connect or read) or the whole call running past
-    VENDOR_TIMEOUT seconds (a hung or trickling reply). Never retried: in a routed run it fails the entry and the role
-    moves to the next entry."""
+    VENDOR_TIMEOUT seconds (a hung or trickling reply). Raised only in a routed run (post's `routed`) and never retried
+    there: it fails the entry and the role moves to the next entry. Without a routing file a timeout is retried."""
 
     def __init__(self, vendor, seconds):
         super().__init__(f"{vendor or 'vendor'}: no reply within {seconds} s")
@@ -568,16 +569,26 @@ def _bounded(fn, seconds, vendor=""):
     return box["ok"]
 
 
-def post(url, headers, body, attempts=3, sleep=time.sleep, timeout=None):
+# True while main() runs with a routing file (set from load_routing's result). Only a routed run has a next entry to
+# fall back to, so only a routed run bounds each call by wall clock and turns a timeout into an at-once failure; the
+# default lanes keep the plain behaviour (socket timeout 600 s, timeouts retried like any dropped connection).
+ROUTED = False
+
+
+def post(url, headers, body, attempts=3, sleep=time.sleep, timeout=None, routed=None):
     """POST JSON with retries on dropped connections, 429 and 5xx (backoff 5 s, 15 s). A quota or credit limit
     (limit_kind) raises VendorLimit at once, never retried; a rate-limit that still fails after the last attempt raises
     VendorLimit(kind 'rate-limit'). A 429 or 413 saying the request is too large is an ordinary HTTP error, raised at
-    once. Other HTTP errors raise as before. Each attempt is bounded by `timeout` seconds of wall clock (VENDOR_TIMEOUT
-    by default, also the socket timeout); a timeout of either kind raises VendorTimeout at once, never retried, so a
-    hung vendor costs one bounded wait and the role can move on."""
+    once. Other HTTP errors raise as before.
+    routed (default: ROUTED): in a routed run each attempt is bounded by `timeout` seconds of wall clock (VENDOR_TIMEOUT
+    by default, also the socket timeout) and a timeout of either kind raises VendorTimeout at once, never retried, so a
+    hung vendor costs one bounded wait and the role moves to its next entry. Without a routing file none of that
+    applies: the socket timeout is `timeout` (600 s by default), there is no wall-clock bound, and a socket timeout is
+    retried like any other transient error."""
     data = json.dumps(body).encode()
     vendor = vendor_of(url)
-    limit = VENDOR_TIMEOUT if timeout is None else timeout
+    routed = ROUTED if routed is None else routed
+    limit = (VENDOR_TIMEOUT if routed else 600) if timeout is None else timeout
 
     def send(req):
         with urllib.request.urlopen(req, timeout=limit) as r:
@@ -585,7 +596,7 @@ def post(url, headers, body, attempts=3, sleep=time.sleep, timeout=None):
     for i in range(attempts):
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers})
         try:
-            return _bounded(lambda: send(req), limit, vendor)
+            return _bounded(lambda: send(req), limit, vendor) if routed else send(req)
         except VendorTimeout:
             raise
         except urllib.error.HTTPError as e:
@@ -600,7 +611,7 @@ def post(url, headers, body, attempts=3, sleep=time.sleep, timeout=None):
             if e.code not in (429, 500, 502, 503, 504) or i == attempts - 1:
                 raise
         except TRANSIENT as e:
-            if _is_timeout(e):
+            if routed and _is_timeout(e):
                 raise VendorTimeout(vendor, limit) from None
             if i == attempts - 1:
                 raise
@@ -1744,6 +1755,8 @@ def stop_if_head_moved(expected, when):
 
 
 def main():
+    global ROUTED
+    ROUTED = False
     if not (REPO and PR and GH):
         sys.exit("GITHUB_REPOSITORY, PR_NUMBER and GITHUB_TOKEN are required")
     bad = [x for x in NEVER_SEND_GLOBS if not privacy_prefix_allowed(x)]
@@ -1774,6 +1787,7 @@ def main():
               "Nothing was sent and nothing falls back to the default lanes. Fix or remove the file on the base "
               "branch and re-run.", file=sys.stderr)
         sys.exit(EXIT_QUOTA)
+    ROUTED = routing is not None        # post(): wall-clock bound and timeout-means-fallback only in a routed run
     blocked = routing_blockers(routing, builder) if routing else blockers(builder)
     if blocked:  # nothing is replaced and nothing is sent: a lane that cannot run fails the whole run, loudly
         for line in blocked:
@@ -1888,7 +1902,7 @@ def main():
 
     # ---- Routed run (a routing file on the base branch): each role walks its own ordered entry list ----
     route_notes = []                             # one line per entry skipped, tried and failed, or signing (log)
-    route_events = []                            # (role, 'vendor/model' or None, why, 'vendor/model' that took over)
+    route_events = []                            # (role, 'vendor/model' or None, why, 'vendor/model' tried next or None)
     signer = {r: None for r in ROLES}            # the one entry that signed each role
     role_mode = {r: mode for r in ROLES}         # 'full' for a role that could not build on its kept signer
     sends_used = {r: list(sends[r]) for r in ROLES}
@@ -1930,10 +1944,19 @@ def main():
             first = first_entry(routing, role)
             n = len(routing[role])
 
-            def missed(k, e, why, _role=role):
+            pending = []                         # this role's events not yet followed by an entry actually tried
+
+            def missed(k, e, why, _role=role, _pending=pending):
                 route_notes.append(f"ROUTING: {_role} entry {k} {entry_id(e)} {why}")
-                nxt = routing[_role][k] if k < n else None
-                route_events.append((_role, entry_id(e), why, entry_id(nxt) if nxt else None))
+                _pending.append(len(route_events))
+                route_events.append((_role, entry_id(e), why, None))
+
+            def took_over(e, _pending=pending):
+                # the entry actually tried (or signing) after earlier misses is the one that took over; a skipped
+                # list item in between never is. Events left pending at the end of the list: no entry took over.
+                for j in _pending:
+                    route_events[j] = route_events[j][:3] + (entry_id(e),)
+                _pending.clear()
             for k, e in enumerate(routing[role], 1):
                 eid = entry_id(e)
                 if not key_for(e["vendor"]):
@@ -1942,6 +1965,7 @@ def main():
                 if e["vendor"] in avoid:
                     missed(k, e, "skipped: same company as the reviewer")
                     continue
+                took_over(e)
                 # Build on a kept verdict only when this is the role's first entry AND that entry signed it: a result a
                 # fallback entry signed is never carried onto this run (it gets a fresh full review instead).
                 keep = mode != "full" and usable[role] and e is first

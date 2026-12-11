@@ -11,6 +11,13 @@ _p = pathlib.Path(__file__).resolve().parents[1] / ".github/scripts/independent_
 _spec = importlib.util.spec_from_file_location("independent_review", _p)
 ir = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(ir)
 
+
+@pytest.fixture(autouse=True)
+def _not_routed(monkeypatch):
+    """main() sets ir.ROUTED for its run; start every test from the default (no routing file) so a routed main() in an
+    earlier test never changes how a later direct post() call behaves."""
+    monkeypatch.setattr(ir, "ROUTED", False)
+
 OK_R = "VERDICT: APPROVE\nminor | a.py:1 | nit | fix"
 OK_T = "VERDICT: PASS"
 
@@ -2924,7 +2931,8 @@ def test_a_hung_vendor_call_is_bounded_and_falls_back_end_to_end(monkeypatch):
             in _routing_block(out[0]))
 
 
-def test_post_bounds_every_call_and_never_retries_a_timeout(monkeypatch):
+def test_post_bounds_every_call_and_never_retries_a_timeout_in_a_routed_run(monkeypatch):
+    monkeypatch.setattr(ir, "ROUTED", True)                            # as main() sets it with a routing file
     import socket, threading
     n = {"calls": 0}
     gate = threading.Event()
@@ -2950,6 +2958,126 @@ def test_post_bounds_every_call_and_never_retries_a_timeout(monkeypatch):
         assert n["calls"] == 1
     # an ordinary dropped connection is still retried as before
     assert not ir._is_timeout(_ue.URLError("down")) and ir._is_timeout(_ue.URLError(socket.timeout()))
+
+
+class _Resp(__import__("io").BytesIO):
+    status = 200
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+def _vendor_ok(req):
+    """A positive reply in the shape of the vendor the request is for."""
+    if "api.openai.com" in req.full_url:
+        r = {"status": "completed", "output": [{"type": "message", "content": [{"text": "VERDICT: APPROVE"}]}]}
+    elif "api.x.ai" in req.full_url:
+        r = {"choices": [{"finish_reason": "stop", "message": {"content": "VERDICT: APPROVE"}}]}
+    else:
+        r = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "VERDICT: PASS"}]}}]}
+    return _Resp(json.dumps(r).encode())
+
+
+def test_post_without_routing_retries_a_socket_timeout_as_before(monkeypatch):
+    import socket, time as _t
+    # no routing file: no wall-clock bound, no VendorTimeout; a socket timeout is retried up to 3 attempts with backoff
+    # 5 s, 15 s, and the last one is raised as it is
+    monkeypatch.setattr(ir, "_bounded", lambda *a, **k: pytest.fail("the default path has no wall-clock bound"))
+    for exc in (socket.timeout("read timed out"), TimeoutError(), _ue.URLError(TimeoutError("connect timed out"))):
+        n, slept = {"calls": 0}, []
+        def raiser(req, timeout=0, _e=exc):
+            n["calls"] += 1
+            assert timeout == 600                                      # the old fixed socket timeout
+            raise _e
+        monkeypatch.setattr(ir.urllib.request, "urlopen", raiser)
+        with pytest.raises(type(exc)) as got:
+            ir.post("https://api.openai.com/v1/responses", {}, {}, sleep=slept.append)
+        assert not isinstance(got.value, ir.VendorTimeout)
+        assert n["calls"] == 3 and slept == [5, 15]
+    # two timeouts, then an answer: the call succeeds on the third attempt
+    n, slept = {"calls": 0}, []
+    def flaky(req, timeout=0):
+        n["calls"] += 1
+        if n["calls"] < 3:
+            raise socket.timeout("read timed out")
+        return _vendor_ok(req)
+    monkeypatch.setattr(ir.urllib.request, "urlopen", flaky)
+    assert ir.post("https://api.openai.com/v1/responses", {}, {}, sleep=slept.append)["status"] == "completed"
+    assert n["calls"] == 3 and slept == [5, 15]
+    # REVIEW_VENDOR_TIMEOUT does not cut a slow but answering call short in the default path
+    monkeypatch.setattr(ir, "VENDOR_TIMEOUT", 0.05)
+    def slow(req, timeout=0):
+        assert timeout == 600
+        _t.sleep(0.2)
+        return _vendor_ok(req)
+    monkeypatch.setattr(ir.urllib.request, "urlopen", slow)
+    assert ir.post("https://api.openai.com/v1/responses", {}, {}, sleep=lambda s: pytest.fail("retried"))["status"]
+
+
+def test_default_lanes_retry_a_socket_timeout_end_to_end(monkeypatch):
+    import functools, socket
+    n, slept = {"openai": 0}, []
+    def urlopen(req, timeout=0):
+        if "api.openai.com" in req.full_url:
+            n["openai"] += 1
+            if n["openai"] < 3:
+                raise socket.timeout("read timed out")
+        return _vendor_ok(req)
+    monkeypatch.setattr(ir.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ir, "post", functools.partial(ir.post, sleep=slept.append))
+    monkeypatch.setattr(ir, "ROUTED", True)                            # main() must reset it: no routing file here
+    code, out, _ = _drive(monkeypatch, [CODE], real_vendors=True, env={"GOV06_SIGNOFF": "1"})
+    assert ir.ROUTED is False
+    assert code == 0 and n["openai"] == 3 and slept == [5, 15]
+    assert out[1].startswith(f"Reviewed-by-agent: openai-{ir.OAI_MODEL} @")
+    assert _routing_block(out[0])[0].startswith("- no fallback was needed:")
+
+
+def test_routed_run_treats_a_socket_timeout_as_a_failed_entry_and_falls_back(monkeypatch):
+    import functools, socket
+    calls = []
+    def urlopen(req, timeout=0):
+        body = json.loads(req.data)
+        calls.append(body.get("model"))
+        if "api.openai.com" in req.full_url and body["model"] == "gpt-5.5":
+            raise socket.timeout("read timed out")
+        return _vendor_ok(req)
+    monkeypatch.setattr(ir.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ir, "post", functools.partial(ir.post, sleep=lambda s: pytest.fail("a timeout was retried")))
+    code, out, _ = _drive(monkeypatch, [CODE], routing=_rt(), real_vendors=True, env={"GOV06_SIGNOFF": "1"})
+    assert ir.ROUTED is True
+    assert code == 0 and calls.count("gpt-5.5") == 1 and "gpt-6.2-sol" in calls
+    assert out[1].startswith("Reviewed-by-agent: openai-gpt-6.2-sol @")
+    assert (f"- reviewer: openai/gpt-5.5 failed: timeout (openai: no reply within {ir.VENDOR_TIMEOUT} s); "
+            "openai/gpt-6.2-sol took over" in _routing_block(out[0]))
+
+
+def test_the_routing_block_names_the_entry_actually_tried_next(monkeypatch):
+    # a skipped list item (no API key, or the reviewer's company) never "takes over": the next entry actually tried does
+    routing = _rt(reviewer=[{"vendor": "openai", "model": "gpt-5.5"}, {"vendor": "google", "model": "gemini-4-carbon"},
+                            {"vendor": "openai", "model": "gpt-6.2-sol"}, {"vendor": "xai", "model": "grok-4.7"}],
+                  tester=[{"vendor": "xai", "model": "grok-4.7"}, {"vendor": "google", "model": "gemini-4-carbon"},
+                          {"vendor": "openai", "model": "gpt-5.5"}])
+    answers = {("openai", "gpt-5.5", "reviewer"): _http_error(500, ""),
+               ("openai", "gpt-6.2-sol", "reviewer"): _http_error(500, "")}
+    code, out, log = _run_routed(monkeypatch, [CODE], routing, answers, gem_key="", env={"GOV06_SIGNOFF": "1"})
+    assert code == 0 and _who(log) == [("openai", "gpt-5.5", "reviewer"), ("openai", "gpt-6.2-sol", "reviewer"),
+                                       ("xai", "grok-4.7", "reviewer"), ("openai", "gpt-5.5", "tester")]
+    assert _routing_block(out[0]) == [
+        "- reviewer: openai/gpt-5.5 failed: error (HTTPError); openai/gpt-6.2-sol took over",
+        "- reviewer: gemini/gemini-4-carbon skipped: no API key; openai/gpt-6.2-sol took over",
+        "- reviewer: openai/gpt-6.2-sol failed: error (HTTPError); xai/grok-4.7 took over",
+        "- tester: xai/grok-4.7 skipped: same company as the reviewer; openai/gpt-5.5 took over",
+        "- tester: gemini/gemini-4-carbon skipped: no API key; openai/gpt-5.5 took over",
+        "- signed: reviewer xai/grok-4.7, tester openai/gpt-5.5", ROUTING_FOOTER_LINE]
+    # only skipped items after the failure: no entry took over, and the block says so
+    routing = _rt(reviewer=[{"vendor": "openai", "model": "gpt-5.5"}, {"vendor": "google", "model": "gemini-4-carbon"}],
+                  tester=[{"vendor": "xai", "model": "grok-4.7"}])
+    code, out, _ = _run_routed(monkeypatch, [CODE], routing, {("openai", "gpt-5.5", "reviewer"): _http_error(500, "")},
+                               gem_key="")
+    assert code == 3 and _routing_block(out[0]) == [
+        "- reviewer: openai/gpt-5.5 failed: error (HTTPError); no entry left, the role is BLOCKED",
+        "- reviewer: gemini/gemini-4-carbon skipped: no API key; no entry left, the role is BLOCKED",
+        "- tester: not run: the reviewer has no entry left", "- signed: reviewer none, tester none", ROUTING_FOOTER_LINE]
 
 
 def test_the_vendor_timeout_setting_is_bounded(monkeypatch):

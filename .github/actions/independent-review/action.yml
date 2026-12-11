@@ -60,7 +60,8 @@ inputs:
   vendor-timeout:
     description: >-
       Seconds one vendor call may take in all, connect to last byte (REVIEW_VENDOR_TIMEOUT), 30 to 3600, default 600.
-      A call that runs past it is a timeout: never retried; with a routing file the role moves to the next entry.
+      Used only with a routing file: a call that runs past it is a timeout, never retried, and the role moves to the
+      next entry. Without a routing file a socket timeout (600 s) is retried as before.
     required: false
     default: "600"
   review-order:
