@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Independent review, credit fallback lane (owner rule 2026-12-10, which replaces the 2026-11-29 "nothing ever switches vendor" rule for credit failures only): when the reviewer's or the tester's vendor runs out of credit or quota, that role moves to the next lane, xAI (`XAI_API_KEY`, `REVIEW_XAI_MODEL`, default `grok-4.7`), and the same part is asked again. The lane is used only when it has a key, is not the builder's company, has not hit a limit this run and is not the other role's vendor (this run or a kept earlier run), so the two roles stay on two different non-builder companies. A rate limit, a missing key or any other error still blocks. The comment records the move (`LIMIT: … — moved to xai, the next lane (credit fallback)`), the sign-off names the lane that answered, and a fallback that also runs out says `— BLOCKED, no other lane left`. New optional action inputs `op-xai-ref` (default empty: no fallback, the behaviour is unchanged) and `xai-model`; the key is loaded in its own step that can fail without failing the run, and reaches only the review step, never the shadow. The local runner `tools/independent-review/run.sh` is unchanged. `AGENTS.base.md` records the rule.
+
 ## v0.6.0
 
 CI cost, merging on green, and app and screen practices. Also releases the independent-review changes listed below, made since v0.5.0.

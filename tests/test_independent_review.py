@@ -537,7 +537,7 @@ BOT = "github-actions[bot]"
 
 def _drive(monkeypatch, files, *, comments=(), replies=("VERDICT: APPROVE", "VERDICT: PASS"), head=HEAD1,
            body="", env=None, repo="o/r", fetch=None, calls=None, real_vendors=False,
-           vcalls=None, table=None, oai_key="k1", gem_key="k2"):
+           vcalls=None, table=None, oai_key="k1", gem_key="k2", xai_key=""):
     """Run main() with fake GitHub + vendors. Returns (exit code, posted/patched bodies, model contexts).
     table: {vendor: {role: reply}} answers by the vendor called and the role asked (overrides replies)."""
     pr = {"title": "t", "body": body, "author_association": "OWNER", "labels": [],
@@ -564,7 +564,9 @@ def _drive(monkeypatch, files, *, comments=(), replies=("VERDICT: APPROVE", "VER
     if not real_vendors:
         monkeypatch.setattr(ir, "openai", model("reviewer", replies[0], "openai"))
         monkeypatch.setattr(ir, "gemini", model("tester", replies[1], "gemini"))
-    for k, v in (("REPO", repo), ("PR", 7), ("GH", "t"), ("OAI", oai_key), ("GEM", gem_key), ("BOT_LOGIN", BOT)):
+        monkeypatch.setattr(ir, "xai", model("fallback", "ERROR-NO-FIXTURE", "xai"))
+    for k, v in (("REPO", repo), ("PR", 7), ("GH", "t"), ("OAI", oai_key), ("GEM", gem_key), ("XAI", xai_key),
+                 ("BOT_LOGIN", BOT)):
         monkeypatch.setattr(ir, k, v)
     for k in ("REVIEW_FULL", "GOV06_SIGNOFF", "EVENT_ACTION", "REVIEW_STATE_KEY", "REVIEW_BUILDER_VENDOR"):
         monkeypatch.delenv(k, raising=False)
@@ -1029,7 +1031,8 @@ def test_limit_kind_classification_fixtures():
     assert k(403, "invalid api key", "openai") is None and k(400, "credits", "openai") is None
     assert k(503, "", "gemini") is None
     assert set(ir.LIMIT_KINDS) == {"quota", "credit", "rate-limit"}
-    assert ir.vendor_of("https://api.x.ai/v1/chat/completions") == "" and ir.vendor_of("https://api.openai.com/v1/responses") == "openai"
+    assert k(429, "monthly spending limit reached", "xai") == "credit" and k(403, "spending limit", "xai") == "credit"
+    assert ir.vendor_of("https://api.x.ai/v1/chat/completions") == "xai" and ir.vendor_of("https://api.openai.com/v1/responses") == "openai"
     assert ir.vendor_of("https://generativelanguage.googleapis.com/v1beta/x") == "gemini" and ir.vendor_of("https://x.test") == ""
 
 
@@ -1287,7 +1290,7 @@ def test_no_key_value_and_no_raw_error_body_in_any_output(monkeypatch, capsys):
 
 
 def test_a_state_naming_an_unknown_vendor_is_refused(monkeypatch):
-    for vendors in ({"reviewer": ["someone"]}, {"reviewer": ["xai"], "tester": ["gemini"]}):
+    for vendors in ({"reviewer": ["someone"]}, {"reviewer": ["anthropic"], "tester": ["gemini"]}):
         bad = _state_comment(monkeypatch, [CODE, TEST], tamper=lambda s: s.update(vendors=vendors))
         _, out, ctxs = _drive(monkeypatch, [CODE, TEST], comments=[bad], head=HEAD2)
         _assert_full(out, ctxs, "does not match")
@@ -1305,13 +1308,129 @@ def test_builder_change_across_runs_blocks_instead_of_reusing_a_kept_result(monk
     assert ir.tool_config("anthropic") != ir.tool_config("openai")
 
 
-def test_there_is_no_xai_or_fallback_code_left_in_the_script():
+def test_the_only_fallback_is_the_credit_lane_and_never_a_default_vendor_or_anthropic():
     text = _p.read_text()
-    for gone in ("api.x.ai", "XAI_API_KEY", "REVIEW_XAI", "def xai(", "def next_vendor", "def initial_vendors",
-                 "exhausted.add", "def switch", "— switched to", "switched to {"):
+    for gone in ("def next_vendor", "def initial_vendors", "def switch"):    # the old any-limit switching stays gone
         assert gone not in text, gone
-    assert set(ir.MODELS) == {"openai", "gemini"} and set(ir.PRICES) == {"openai", "gemini"} and set(ir.VENDOR_IDS) == {"openai", "gemini"}
-    assert not hasattr(ir, "XAI") and not hasattr(ir, "xai")
+    assert ir.FALLBACK_LANES == ("xai",) and ir.CREDIT_FALLBACK_KINDS == ("credit", "quota")
+    assert not set(ir.FALLBACK_LANES) & set(ir.VENDORS) and "anthropic" not in ir.KNOWN_VENDORS
+    assert set(ir.MODELS) == set(ir.PRICES) == set(ir.VENDOR_IDS) == {"openai", "gemini", "xai"}
+    assert ir.VENDOR_IDS["xai"] == "xai-" + ir.XAI_MODEL
+
+
+def _tester_credit(kind="credit"):
+    return {"openai": OK, "gemini": {"tester": ir.VendorLimit("gemini", kind)}, "xai": {"tester": "VERDICT: PASS"}}
+
+
+def test_a_tester_out_of_credit_moves_to_the_xai_lane_and_signs_as_xai(monkeypatch, capsys):
+    for kind in ir.CREDIT_FALLBACK_KINDS:
+        vc = []
+        code, out, _ = _drive(monkeypatch, [CODE, TEST], vcalls=vc, table=_tester_credit(kind), xai_key="k3",
+                              env={"GOV06_SIGNOFF": "1"})
+        assert code == 0, out
+        assert [(v, r) for v, r, _ in vc] == [("openai", "reviewer"), ("gemini", "tester"), ("xai", "tester")]
+        line = f"LIMIT: gemini tester {kind} — moved to xai, the next lane (credit fallback)"
+        assert _limit_lines(out[0]) == [line] and "## Independent review — PASS" in out[0]
+        assert f"Reviewed-by-agent: {ir.VENDOR_IDS['openai']} @ {HEAD1}\nReview-verdict: APPROVE" in out[1]
+        assert f"Tested-by-agent: {ir.VENDOR_IDS['xai']} @ {HEAD1}\nTest-verdict: PASS" in out[2]
+        st = _read_posted_state(out[0])
+        assert st["vendors"] == {"reviewer": ["openai"], "tester": ["xai"]} and st["limits"] == [line]
+        assert "SHARED VENDOR" not in out[0]
+
+
+def test_a_reviewer_out_of_credit_moves_to_xai_and_the_tester_keeps_gemini(monkeypatch):
+    table = {"openai": {"reviewer": ir.VendorLimit("openai", "quota")}, "gemini": OK, "xai": {"reviewer": "VERDICT: APPROVE"}}
+    vc = []
+    code, out, _ = _drive(monkeypatch, [CODE], vcalls=vc, table=table, xai_key="k3", env={"GOV06_SIGNOFF": "1"})
+    assert code == 0 and ("xai", "reviewer") in [(v, r) for v, r, _ in vc]
+    assert _read_posted_state(out[0])["vendors"] == {"reviewer": ["xai"], "tester": ["gemini"]}
+
+
+def test_later_parts_stay_on_the_fallback_lane(monkeypatch):
+    _one_file_per_chunk(monkeypatch)
+    vc = []
+    code, out, _ = _drive(monkeypatch, [CODE, TEST, CFG], vcalls=vc, table=_tester_credit(), xai_key="k3")
+    assert code == 0
+    assert [v for v, r, _ in vc if r == "tester"] == ["gemini", "xai", "xai", "xai"]   # gemini is tried once only
+
+
+def test_no_fallback_without_a_key_on_a_rate_limit_or_for_an_xai_builder(monkeypatch):
+    # no xAI key: blocked exactly as before
+    vc = []
+    code, out, _ = _drive(monkeypatch, [CODE], vcalls=vc, table=_tester_credit())
+    assert code == 3 and "xai" not in {v for v, _, _ in vc}
+    assert _limit_lines(out[0]) == ["LIMIT: gemini tester credit — BLOCKED, nothing switched to another vendor"]
+    # a rate-limit is a wait, not a lack of credit: it never moves a lane
+    vc = []
+    code, out, _ = _drive(monkeypatch, [CODE], vcalls=vc, table=_tester_credit("rate-limit"), xai_key="k3")
+    assert code == 3 and "xai" not in {v for v, _, _ in vc}
+    # the builder's own company never takes a lane
+    vc = []
+    code, out, _ = _drive(monkeypatch, [CODE], vcalls=vc, table=_tester_credit(), xai_key="k3",
+                          env={"REVIEW_BUILDER_VENDOR": "xai"})
+    assert code == 3 and "xai" not in {v for v, _, _ in vc}
+
+
+def test_the_fallback_lane_is_never_the_other_roles_vendor(monkeypatch):
+    # The reviewer moved to xAI first, so a tester that then runs out of credit has no lane left: blocked, and xAI is
+    # never asked to test (reviewer and tester stay two different companies).
+    _one_file_per_chunk(monkeypatch)
+    n = {"g": 0}
+
+    def tester(d):
+        n["g"] += 1
+        if n["g"] == 2:
+            raise ir.VendorLimit("gemini", "credit")
+        return "VERDICT: PASS"
+    table = {"openai": {"reviewer": ir.VendorLimit("openai", "credit")}, "gemini": {"tester": tester},
+             "xai": {"reviewer": "VERDICT: APPROVE", "tester": "VERDICT: PASS"}}
+    vc = []
+    code, out, _ = _drive(monkeypatch, [CODE, TEST, CFG], vcalls=vc, table=table, xai_key="k3",
+                          env={"GOV06_SIGNOFF": "1"})
+    assert code == 3 and len(out) == 1                                      # no sign-off on a blocked run
+    assert ("xai", "tester") not in [(v, r) for v, r, _ in vc]
+    assert _limit_lines(out[0]) == ["LIMIT: openai reviewer credit — moved to xai, the next lane (credit fallback)",
+                                    "LIMIT: gemini tester credit — BLOCKED, nothing switched to another vendor"]
+    # A kept tester verdict by xAI (an earlier run's fallback) also keeps the reviewer off xAI.
+    monkeypatch.setattr(ir, "XAI", "k3")
+    prev = _state_comment(monkeypatch, [CODE, TEST], verdict="FAIL", complete=False,
+                          tamper=lambda st: st.update(resume=True, vendors={"reviewer": ["openai"], "tester": ["xai"]},
+                                                      done={"reviewer": {}, "tester": {"src/app.py": st["files"]["src/app.py"]}},
+                                                      done_text={"reviewer": "", "tester": "VERDICT: PASS"}))
+    vc = []
+    code, out, _ = _drive(monkeypatch, [CODE, TEST], comments=[prev], head=HEAD2, vcalls=vc, xai_key="k3",
+                          table={"openai": {"reviewer": ir.VendorLimit("openai", "credit")}, "gemini": OK,
+                                 "xai": {"reviewer": "VERDICT: APPROVE", "tester": "VERDICT: PASS"}})
+    assert code == 3 and ("xai", "reviewer") not in [(v, r) for v, r, _ in vc]
+
+
+def test_a_fallback_lane_that_also_runs_out_blocks_with_no_lane_left(monkeypatch, capsys):
+    table = {"openai": OK, "gemini": {"tester": ir.VendorLimit("gemini", "credit")},
+             "xai": {"tester": ir.VendorLimit("xai", "credit")}}
+    code, out, _ = _drive(monkeypatch, [CODE], table=table, xai_key="k3", env={"GOV06_SIGNOFF": "1"})
+    assert code == 3 and len(out) == 1
+    assert _limit_lines(out[0]) == ["LIMIT: gemini tester credit — moved to xai, the next lane (credit fallback)",
+                                    "LIMIT: xai tester credit — BLOCKED, no other lane left"]
+    assert "no other lane was left and no other part was tried" in out[0]
+    assert "no other lane was left. Re-run" in capsys.readouterr().err
+
+
+def test_xai_reply_parsing_and_usage(monkeypatch):
+    seen = {}
+
+    def fake_post(url, headers, body):
+        seen.update(url=url, auth=headers.get("Authorization"), body=body)
+        return {"choices": [{"finish_reason": "stop", "message": {"content": "VERDICT: PASS"}}],
+                "usage": {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 10}, "completion_tokens": 5}}
+    monkeypatch.setattr(ir, "post", fake_post); monkeypatch.setattr(ir, "XAI", "k3")
+    ir.reset_usage()
+    assert ir.xai(ir.ROLE["tester"], "ctx") == "VERDICT: PASS"
+    assert seen["url"] == ir.XAI_URL == "https://api.x.ai/v1/chat/completions" and seen["auth"] == "Bearer k3"
+    assert seen["body"]["model"] == ir.XAI_MODEL and seen["body"]["max_tokens"] == ir.XAI_MAX_OUT
+    assert ir.USAGE["xai"]["in"] == 100 and ir.USAGE["xai"]["cached"] == 10 and ir.USAGE["xai"]["out"] == 5
+    monkeypatch.setattr(ir, "post", lambda *a: {"choices": [{"finish_reason": "length", "message": {"content": "x"}}]})
+    with pytest.raises(ir.Incomplete):
+        ir.xai(ir.ROLE["tester"], "ctx")
 
 
 def test_tool_config_follows_the_vendors_and_the_order(monkeypatch):

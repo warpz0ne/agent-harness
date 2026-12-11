@@ -2,7 +2,7 @@
 
 Every PR gets an independent review: **OpenAI as reviewer, Gemini as tester** (vendors independent of the authoring
 agent). Default models are `gpt-5.5` (`REVIEW_OPENAI_MODEL`) and `gemini-4-carbon` (`REVIEW_GEMINI_MODEL`).
-The caller merges only on PASS. Nothing ever switches vendor: when a vendor key is missing, when the
+The caller merges only on PASS. Apart from the credit fallback below, nothing switches vendor: when a vendor key is missing, when the
 builder's own company holds a lane, or when a vendor hits a limit, the run is BLOCKED (exit 3) and says which (see
 [Vendors and limits](#vendors-and-limits)).
 
@@ -135,8 +135,9 @@ caller-supplied summary entry can summarize it).
    - Accepted limit: someone with the bot account can delete the marker comment (full review next time) or paste
      back an older record the tool signed for the same PR; that can only skip files whose patches are identical to
      ones an earlier run of this PR reviewed.
-3. **A limit blocks the run; nothing switches vendor.** See [Vendors and limits](#vendors-and-limits). When a
-   vendor hits a limit, nothing further is tried for either role, the comment says `BLOCKED: vendor quota`, no
+3. **A limit blocks the run, except a lack of credit that a fallback lane can take.** See
+   [Vendors and limits](#vendors-and-limits). When a vendor hits a limit that no fallback lane takes, nothing
+   further is tried for either role, the comment says `BLOCKED: vendor quota`, no
    GOV-06 sign-off is posted, and the exit code is 3. An override does not apply. A later re-run, once the limit has
    cleared, resumes only the missing parts on the same two vendors. 5xx and dropped connections keep the bounded
    backoff (3 attempts, 5 s then 15 s).
@@ -224,16 +225,26 @@ blocking models do not change during the trial; switching is a separate decision
 ## Vendors and limits
 
 Each lane has one fixed vendor: with the default `REVIEW_ORDER=openai-first` the reviewer is OpenAI and the tester is
-Gemini; `gemini-first` only swaps the two roles. No vendor ever takes another's place. A lane that cannot run makes the
-whole run BLOCKED (exit 3), and the cause is named plainly.
+Gemini; `gemini-first` only swaps the two roles. A lane that cannot run makes the whole run BLOCKED (exit 3), and the
+cause is named plainly. The one exception is the **credit fallback** (owner rule 2026-12-10, which replaces the
+2026-11-29 rule that nothing ever moves, for credit failures only): when a lane's vendor runs out of credit or quota
+(`credit` or `quota`, never `rate-limit`), the lane moves to the next lane in `FALLBACK_LANES` (today only xAI,
+`XAI_API_KEY`, model `REVIEW_XAI_MODEL`, default `grok-4.7`) and the same part is asked again. A fallback lane is
+used only when it has a key, is not the builder's company, has not hit a limit this run, and is not the other
+role's vendor in this run or in the kept state of an earlier run, so the reviewer and the tester always stay two
+different companies, neither of them the builder's. Later parts stay on the fallback lane. The comment records the
+move as `LIMIT: <vendor> <role> <quota|credit> — moved to xai, the next lane (credit fallback)`, and the sign-off
+names the lane that answered (`Tested-by-agent: xai-<model> @ <head>`). Without an xAI key the behaviour is exactly
+as before.
 
 - **Before any model call:** the run stops, with one stderr line per problem and no PR comment, when a lane's vendor
   key is missing or empty (`BLOCKED: the reviewer lane needs openai and its API key is missing or empty`) or when
   a lane's vendor is the builder's own company (`REVIEW_BUILDER_VENDOR`; `BLOCKED: the tester lane needs gemini,
   which is the builder's own company`). Nothing is replaced and nothing is sent.
-- **During the run:** a vendor limit stops the run at once, for both roles, and the PR comment says
-  `BLOCKED: vendor quota` with one line, `LIMIT: <vendor> <role> <quota|credit|rate-limit> — BLOCKED, nothing
-  switched to another vendor`. It is also printed on stderr and kept in the signed state. A resumed run keeps the
+- **During the run:** a vendor limit that the credit fallback cannot take stops the run at once, for both roles, and
+  the PR comment says `BLOCKED: vendor quota` with one line, `LIMIT: <vendor> <role> <quota|credit|rate-limit> —
+  BLOCKED, nothing switched to another vendor` (or `— BLOCKED, no other lane left` when the lane had already moved
+  and the fallback ran out too). It is also printed on stderr and kept in the signed state. A resumed run keeps the
   earlier runs' LIMIT lines (at most 20, in the signed state) and shows them under "Earlier runs". The usual cause is
   a payment that has not gone through, or a rate limit that needs waiting; either way a person fixes it and re-runs.
 - **Classification** (`limit_kind`; fixed words only, a raw error body is never stored or printed), in this order:
