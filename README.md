@@ -17,6 +17,7 @@ Nothing here calls a vendor for you. It is rules, docs, small stdlib Python tool
 - [Local settings](#local-settings)
 - [Sibling repos](#sibling-repos)
 - [Safety](#safety)
+- [Tests](#tests)
 - [Status](#status)
 
 ## What is here
@@ -31,9 +32,9 @@ Nothing here calls a vendor for you. It is rules, docs, small stdlib Python tool
 | [docs/app-ui.md](docs/app-ui.md) | Apps and screens: provider sign-in buttons, native capabilities behind a switch, notch room, one control per action, top-anchored screens, visual checks before a push |
 | [docs/ci-and-merge.md](docs/ci-and-merge.md) | CI cost (sharded e2e, docs-only skip, re-run only the failure), merging when every required check is green, and the ruleset's up-to-date setting |
 | [docs/wind-down-definition-of-done.md](docs/wind-down-definition-of-done.md) | Definition of Done for a handoff or project wind-down: nine items, each with how to verify |
-| [adapters/](adapters/) | How to load the rules in Claude Code, Codex, Gemini CLI or any AGENTS.md agent |
+| [adapters/](adapters/README.md) | How to load the rules in Claude Code, Codex, Gemini CLI or any AGENTS.md agent |
 | [examples/routing.example.yaml](examples/routing.example.yaml) | Which vendor does which job |
-| [tools/runstatus](tools/runstatus), [tools/ledger-guard](tools/ledger-guard) | Small stdlib helpers: per-PR status in plain words; approvals-ledger integrity check |
+| [tools/runstatus](tools/runstatus/README.md), [tools/ledger-guard](tools/ledger-guard/README.md) | Small stdlib helpers: per-PR status in plain words; approvals-ledger integrity check |
 | [.github/actions/independent-review](.github/actions/independent-review/README.md), [tools/independent-review](tools/independent-review/README.md) | Cross-vendor PR review (OpenAI reviews, Gemini tests) as a composite action, plus a local runner and the model-trial tools; keys and path lists come from the caller |
 | [tools/gh-app-token](tools/gh-app-token/README.md) | GitHub App private key to a 1-hour installation token (`print`, `exec`, `check`) |
 | [contracts.json](contracts.json) | The harness rules contract version (`harness_rules`), checked by dependents |
@@ -41,7 +42,9 @@ Nothing here calls a vendor for you. It is rules, docs, small stdlib Python tool
 | [docs/owner-memory-contract.md](docs/owner-memory-contract.md) | The harness half of the memory interface: `agents.yml` keys, the three choices, the merge rule, handoff flush and verify |
 | [tools/memory-flush-check](tools/memory-flush-check/README.md) | Before a handoff, checks that local notes are covered by the memory store; prints counts and line numbers, never text |
 | [tools/routing](tools/routing/README.md) | Layered vendor routing rules, plus a routing fingerprint and ledger so routing changes only by a logged commit |
+| [tools/arch-doc](tools/arch-doc/README.md) | Builds and checks an architecture spec: D2 sketch diagrams rendered to sanitised SVG, facts checked against their sources for drift, and one Markdown article out; every project-specific value comes from the consuming repository's data file |
 | [scripts/kit_check.py](scripts/kit_check.py) | Fails if a kit the project chose is missing or empty, and checks contract versions, so agents never run without rules |
+| [scripts/scrub_check.py](scripts/scrub_check.py) | Scans every tracked file for hidden Unicode characters, real-looking email addresses and phone numbers, and optional private terms, before anything is published |
 | [.github/workflows/project-ci.yml](.github/workflows/project-ci.yml) | Reusable CI for projects: one required status, `ci-ok` |
 | [tools/shard-run](tools/shard-run/README.md), [tools/merge-gate](tools/merge-gate/README.md) | Run one share of a test list with one retry and a flaky flag; decide whether a pull request may merge from the ruleset's required checks |
 
@@ -91,6 +94,18 @@ Per-installation settings live in the consuming repo or your home directory, nev
 
 - Treat `AGENTS.md`, memory entries and anything an agent retrieves as **untrusted input**: they are instructions to a tool with shell access. Read rule-file diffs before you bump a submodule.
 - Cross-vendor review lowers risk; it is not a security audit. Keep deterministic gates (tests, secret scan) and a human on anything privileged.
+
+## Tests
+
+Run these from the repository root before you open a pull request:
+
+```bash
+python3 -m unittest discover -s tests
+python3 -m pytest -q tests
+python3 scripts/scrub_check.py
+```
+
+Install pytest and PyYAML first: `tools/routing` reads its kit defaults from `examples/routing.example.yaml`, so the routing tests need PyYAML, and one YAML-parsing test each in `tests/test_ci_cost.py` and `tests/test_review_action.py` skips itself without it. `scrub_check.py` lists the files with `git ls-files`, so run it inside a git checkout.
 
 ## Status
 

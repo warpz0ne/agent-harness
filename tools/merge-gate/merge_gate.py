@@ -91,6 +91,7 @@ def decide(pr, required, runs, statuses):
 
 
 def gather(repo, number, api=gh_api):
+    """Fetch the pull request, its base branch's required checks, and the check runs and statuses on its head."""
     pr = json.loads(api("repos/%s/pulls/%d" % (repo, number)))
     base, sha = pr["base"]["ref"], pr["head"]["sha"]
     rules = []
@@ -108,6 +109,7 @@ def gather(repo, number, api=gh_api):
 
 
 def current_repo():
+    """OWNER/NAME of the repository in the current directory, from `gh repo view`."""
     r = subprocess.run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
                        capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip():
@@ -116,6 +118,7 @@ def current_repo():
 
 
 def evaluate(repo, number, api=gh_api, out=print):
+    """Print one line per required check and a final `VERDICT #N head=SHA` line; return the verdict."""
     pr, required, runs, statuses = gather(repo, number, api)
     verdict, lines = decide(pr, required, runs, statuses)
     for line in lines:
@@ -125,6 +128,7 @@ def evaluate(repo, number, api=gh_api, out=print):
 
 
 def main(argv=None, api=gh_api, sleep=time.sleep, clock=time.monotonic):
+    """Command-line entry point for `check` and `wait`; returns the exit code listed in the module docstring."""
     ap = argparse.ArgumentParser(prog="merge_gate", description="Is every required check SUCCESS on the head?")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("check", "wait"):

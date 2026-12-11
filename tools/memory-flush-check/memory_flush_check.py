@@ -26,6 +26,7 @@ class BadInput(Exception):
 
 
 def read_lines(path, label):
+    """Read a UTF-8 text file of at most MAX_BYTES as a list of lines. Raises BadInput naming only `label`."""
     try:
         if os.path.getsize(path) > MAX_BYTES:
             raise BadInput("%s is larger than %d MiB" % (label, MAX_BYTES // (1024 * 1024)))
@@ -52,6 +53,7 @@ def strip_comment(line):
 
 
 def scalar(raw):
+    """One scalar value: a quoted or bare string, true, false or an integer. Raises ValueError on anchors and maps."""
     v = raw.strip()
     if v[:1] in ("\"", "'"):
         if len(v) < 2 or v[-1] != v[0]:
@@ -199,6 +201,7 @@ def covered(store, argv, query):
 
 
 def run(store, notes_path):
+    """Search the store for every note. Returns the counts `total`, `covered` and `missing`, and `missing_items`."""
     cfg = load_store(store)
     notes = load_notes(notes_path)
     result = {"covered": 0, "missing": 0, "missing_items": []}
@@ -214,6 +217,7 @@ def run(store, notes_path):
 
 
 def main(argv=None):
+    """Command-line entry point. Returns 0 when nothing is missing, 1 when a note is missing, 2 on bad input."""
     ap = argparse.ArgumentParser(description="Check that local notes are covered by the memory store.")
     ap.add_argument("--store", required=True)
     ap.add_argument("--notes", required=True)
