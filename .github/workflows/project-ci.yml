@@ -3,7 +3,7 @@
 # Called from a caller job named `ci`, GitHub reports the status as `ci / ci-ok`; require exactly that name.
 #   jobs:
 #     ci:
-#       uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.6.0
+#       uses: warpz0ne/agent-harness/.github/workflows/project-ci.yml@v0.6.1
 #       with: { test_cmd: "python3 -m pytest -q" }
 # Optional, for an expensive browser or e2e suite (lessons from a consuming project, 2026-12-08: cut CI cost):
 #   e2e_cmd runs in `e2e_shards` parallel jobs, each with E2E_SHARD (1-based) and E2E_SHARDS set; a failed share

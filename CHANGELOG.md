@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.6.1
+
+Independent review: a reviewer or tester that runs out of credit moves to the next lane (xAI) instead of blocking, when the caller opts in.
+
+**Contract change:** none. `contracts.json` stays at harness_rules 1.1.
+
+**Migration notes:** pin `.kit/harness` at `v0.6.1` (move the submodule to the tag, or let Dependabot bump it once `stable` points there) and change `project-ci.yml@v0.6.0` to `@v0.6.1`. The required status stays `ci / ci-ok`. The xAI credit fallback stays off: nothing else is needed unless a caller of the independent-review action sets the new optional `op-xai-ref` input (and, if wanted, `xai-model`); without it a lane that runs out of credit is BLOCKED, as in v0.6.0.
+
 - Independent review, credit fallback lane (owner rule 2026-12-10, which replaces the 2026-11-29 "nothing ever switches vendor" rule for credit failures only): when the reviewer's or the tester's vendor runs out of credit or quota, that role moves to the next lane, xAI (`XAI_API_KEY`, `REVIEW_XAI_MODEL`, default `grok-4.7`), and the same part is asked again. The lane is used only when it has a key, is not the builder's company, has not hit a limit this run and is not the other role's vendor (this run or a kept earlier run), so the two roles stay on two different non-builder companies. A rate limit, a missing key or any other error still blocks. The comment records the move (`LIMIT: … — moved to xai, the next lane (credit fallback)`), the sign-off names the lane that answered, and a fallback that also runs out says `— BLOCKED, no other lane left`. New optional action inputs `op-xai-ref` (default empty: no fallback, the behaviour is unchanged) and `xai-model`; the key is loaded in its own step that can fail without failing the run, and reaches only the review step, never the shadow. The local runner `tools/independent-review/run.sh` is unchanged. `AGENTS.base.md` records the rule.
 
 ## v0.6.0

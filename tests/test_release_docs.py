@@ -14,14 +14,22 @@ def latest_version():
     return m.group(1)
 
 
-def test_changelog_leads_with_v0_6_0():
+def test_changelog_leads_with_v0_6_1():
     s = read("CHANGELOG.md")
-    assert latest_version() == "v0.6.0"
+    assert latest_version() == "v0.6.1"
+    top = s[s.index("## v0.6.1"):s.index("## v0.6.0")]
+    for x in ("Contract change", "none", "Migration notes", "@v0.6.1", "project-ci.yml", "op-xai-ref",
+              "credit fallback"):
+        assert x in top, x
+    assert read("contracts.json").strip() == '{"harness_rules": "1.1"}'
+
+
+def test_changelog_keeps_v0_6_0():
+    s = read("CHANGELOG.md")
     top = s[s.index("## v0.6.0"):s.index("## v0.5.0")]
     for x in ("Contract change", "harness_rules 1.1", "Migration notes", "@v0.6.0", "agents_merge_on_green",
               "project-ci.yml", "tools/merge-gate", "tools/shard-run", "docs/app-ui.md"):
         assert x in top, x
-    assert read("contracts.json").strip() == '{"harness_rules": "1.1"}'
 
 
 def test_changelog_keeps_v0_5_0_optional_links():
