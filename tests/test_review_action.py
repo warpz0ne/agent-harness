@@ -4,7 +4,8 @@ Text checks only (standard library; PyYAML, when installed, also parses the file
 - third-party actions are pinned by a full commit SHA with a `# vX` comment;
 - the 1Password references are inputs (op-openai-ref and op-gemini-ref, both required), never literals,
   and no vault or item name appears anywhere in the action;
-- there is no xAI input, step or key and no fallback vendor, and keys go only into the step that runs the review;
+- the only fallback is the optional xAI key (op-xai-ref), loaded in its own skippable step, and keys go only into the
+  step that runs the review (never the shadow);
 - the script path next to the action resolves to the trusted review script, and the caller lists reach the script;
 - the shadow is off by default and has no default end date.
 """
@@ -64,17 +65,29 @@ class ReviewAction(unittest.TestCase):
         self.assertIn('[ -z "$IN_GEMINI_REF" ]', self.text)
         self.assertLess(self.text.index("IN_OPENAI_REF\" ]"), self.text.index("1password/load-secrets-action"))
 
-    def test_there_is_no_xai_path_and_the_required_keys_cannot_be_skipped(self):
+    def test_the_xai_fallback_is_optional_and_the_required_keys_cannot_be_skipped(self):
         steps = steps_of(self.text)
-        for gone in ("op-xai-ref", "XAI_API_KEY", "id: xai", "steps.xai"):
-            self.assertNotIn(gone, self.text)   # (xai stays valid only as a builder-vendor name)
         required = [s for s in steps if "inputs.op-openai-ref }}" in s and "1password/load-secrets-action" in s]
         self.assertEqual(len(required), 1)
         self.assertNotIn("continue-on-error", required[0], "a missing required key must fail the job")
         self.assertNotIn("if:", required[0])
+        self.assertNotIn("XAI_API_KEY", required[0], "the optional key has its own step")
+        xai = [s for s in steps if "inputs.op-xai-ref }}" in s]
+        self.assertEqual(len(xai), 1)
+        self.assertIn("1password/load-secrets-action", xai[0])
+        self.assertIn("id: xaikey", xai[0])
+        self.assertIn("if: inputs.op-xai-ref != ''", xai[0])
+        self.assertIn("continue-on-error: true", xai[0])
+        self.assertIn("export-env: false", xai[0])
+        users = [s for s in steps if "steps.xaikey.outputs.XAI_API_KEY" in s]
+        self.assertEqual(len(users), 1, "the xAI key reaches one step only")
+        self.assertTrue(users[0].startswith("Run the independent review"))
+        shadow = [s for s in steps if s.startswith("Review-model trial shadow")]
+        self.assertEqual(len(shadow), 1)
+        self.assertNotIn("XAI", shadow[0])
 
     def test_keys_stay_out_of_the_job_environment(self):
-        self.assertEqual(self.text.count("export-env: false"), 1)
+        self.assertEqual(self.text.count("export-env: false"), 2)
         self.assertNotIn("export-env: true", self.text)
         self.assertNotIn("GITHUB_ENV", self.text)
 
@@ -93,6 +106,7 @@ class ReviewAction(unittest.TestCase):
         script = SCRIPT.read_text()
         for name in ("PR_NUMBER", "GITHUB_TOKEN", "BOT_LOGIN", "GOV06_SIGNOFF", "REVIEW_BUILDER_VENDOR", "EVENT_ACTION",
                      "OPENAI_API_KEY", "GEMINI_API_KEY", "REVIEW_OPENAI_MODEL", "REVIEW_GEMINI_MODEL",
+                     "XAI_API_KEY", "REVIEW_XAI_MODEL",
                      "REVIEW_SUMMARY_GLOBS", "REVIEW_NEVER_SEND_GLOBS"):
             with self.subTest(name=name):
                 self.assertIn(name, self.text)
@@ -164,7 +178,9 @@ class ParsesAsYaml(unittest.TestCase):
         self.assertTrue(action["inputs"]["op-service-account-token"]["required"])
         self.assertTrue(action["inputs"]["op-openai-ref"]["required"])
         self.assertTrue(action["inputs"]["op-gemini-ref"]["required"])
-        self.assertNotIn("op-xai-ref", action["inputs"])
+        self.assertFalse(action["inputs"]["op-xai-ref"]["required"])
+        self.assertEqual(action["inputs"]["op-xai-ref"]["default"], "")
+        self.assertEqual(action["inputs"]["xai-model"]["default"], "")
         self.assertEqual(action["inputs"]["gov06-signoff"]["default"], "0")
         self.assertEqual(action["inputs"]["builder-vendor"]["default"], "anthropic")
         self.assertEqual(action["inputs"]["summary-globs"]["default"], "")

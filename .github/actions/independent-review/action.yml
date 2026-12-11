@@ -2,8 +2,10 @@ name: independent-review
 description: >-
   Cross-vendor PR review in GitHub Actions: OpenAI reviews and Gemini tests, with the trusted
   .github/scripts/independent_review.py from this action's own ref. Loads the vendor keys from 1Password at run
-  time through a reader service-account token the caller supplies. Never checks out or runs PR code. Nothing
-  switches vendor: a missing key, a limit or the builder's own company in a lane is a BLOCKED failure.
+  time through a reader service-account token the caller supplies. Never checks out or runs PR code. A missing
+  key, a rate limit or the builder's own company in a lane is a BLOCKED failure. The one exception is the credit
+  fallback: with the optional op-xai-ref set, a lane that runs out of credit or quota moves to xAI, the next lane,
+  as long as xAI is neither the builder's company nor the other role's vendor; otherwise it is BLOCKED.
   Exit codes pass through: 0 PASS, 1 FAIL, 3 BLOCKED (a vendor is missing or limited); any non-zero fails the job.
   With block-on "major" (default) a negative verdict whose findings are all minor is a PASS with listed follow-ups.
   Docs: README.md next to this file.
@@ -17,6 +19,18 @@ inputs:
   op-gemini-ref:
     description: 1Password secret reference of the Gemini key, for example op://<vault>/<item>/credential.
     required: true
+  op-xai-ref:
+    description: >-
+      Optional 1Password secret reference of an xAI key, for example op://<vault>/<item>/credential. When set, xAI is
+      the next lane for a reviewer or tester that runs out of credit or quota (never for a rate limit, a missing key or
+      any other failure). Empty (default) keeps the two-vendor behaviour: a lane out of credit is BLOCKED. If the key
+      cannot be loaded, the run goes on without the fallback.
+    required: false
+    default: ""
+  xai-model:
+    description: Optional REVIEW_XAI_MODEL for the fallback lane; empty keeps the script's default (grok-4.7).
+    required: false
+    default: ""
   github-token:
     description: Token the script uses to read the PR and post its comment (the caller's GITHUB_TOKEN).
     required: true
@@ -31,7 +45,8 @@ inputs:
   review-order:
     description: >-
       Who signs first (REVIEW_ORDER): "openai-first" (default; reviewer OpenAI, tester Gemini) or "gemini-first"
-      (reviewer Gemini, tester OpenAI). The order only assigns the two roles; no vendor ever replaces another.
+      (reviewer Gemini, tester OpenAI). The order only assigns the two roles; only the credit fallback (op-xai-ref)
+      ever moves a role to another vendor.
     required: false
     default: openai-first
   block-on:
@@ -140,6 +155,19 @@ runs:
         OPENAI_API_KEY: ${{ inputs.op-openai-ref }}
         GEMINI_API_KEY: ${{ inputs.op-gemini-ref }}
 
+    # Optional fallback key. A separate step, so the two required keys above can never be skipped; a failed read
+    # here only means the run has no fallback lane. Like the others, the value goes only into the review step.
+    - name: Load the optional xAI fallback key (1Password)
+      id: xaikey
+      if: inputs.op-xai-ref != ''
+      continue-on-error: true
+      uses: 1password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+      with:
+        export-env: false
+      env:
+        OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op-service-account-token }}
+        XAI_API_KEY: ${{ inputs.op-xai-ref }}
+
     # The script is the trusted copy in this action's own checkout (the runner downloads the whole repository at
     # the action's ref, or, for a caller that uses a local path, the base commit it checked out); never the PR's code.
     - name: Run the independent review
@@ -159,15 +187,18 @@ runs:
         EVENT_ACTION: ${{ github.event.action }}
         OPENAI_API_KEY: ${{ steps.keys.outputs.OPENAI_API_KEY }}
         GEMINI_API_KEY: ${{ steps.keys.outputs.GEMINI_API_KEY }}
+        XAI_API_KEY: ${{ steps.xaikey.outputs.XAI_API_KEY }}
         IN_OPENAI_MODEL: ${{ inputs.openai-model }}
         IN_GEMINI_MODEL: ${{ inputs.gemini-model }}
+        IN_XAI_MODEL: ${{ inputs.xai-model }}
       run: |
         set +x
         set -euo pipefail
         # Only a non-empty model input is passed on: an empty variable would replace the script's default.
         if [ -n "$IN_OPENAI_MODEL" ]; then export REVIEW_OPENAI_MODEL="$IN_OPENAI_MODEL"; fi
         if [ -n "$IN_GEMINI_MODEL" ]; then export REVIEW_GEMINI_MODEL="$IN_GEMINI_MODEL"; fi
-        unset IN_OPENAI_MODEL IN_GEMINI_MODEL
+        if [ -n "$IN_XAI_MODEL" ]; then export REVIEW_XAI_MODEL="$IN_XAI_MODEL"; fi
+        unset IN_OPENAI_MODEL IN_GEMINI_MODEL IN_XAI_MODEL
         script="$GITHUB_ACTION_PATH/../../scripts/independent_review.py"
         if [ ! -f "$script" ] || [ -L "$script" ]; then echo "::error::review script not found next to the action"; exit 2; fi
         # Pass the script's exit code through unchanged (0 PASS, 1 FAIL, 3 BLOCKED: a vendor is missing or limited).

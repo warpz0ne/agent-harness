@@ -2,7 +2,9 @@
 
 A composite action, [`action.yml`](action.yml), that runs the trusted review script
 [`../../scripts/independent_review.py`](../../scripts/independent_review.py) on a pull request: OpenAI reviews,
-Gemini tests, and nothing ever replaces either vendor: a missing key or a limit is a BLOCKED failure. Details, cost controls and the local runner:
+Gemini tests. A missing key or a rate limit is a BLOCKED failure. The one exception is the credit fallback: with the
+optional `op-xai-ref`, a lane that runs out of credit or quota moves to xAI, the next lane, as long as xAI is neither
+the builder's company nor the other role's vendor. Details, cost controls and the local runner:
 [`tools/independent-review/README.md`](../../../tools/independent-review/README.md).
 
 The rule it serves: every PR gets a reviewer and a tester from AI companies other than the builder's, and both PASS on
@@ -30,6 +32,8 @@ ask, the GOV-06 sign-off comments).
 | `op-service-account-token` | yes | | Token of a 1Password service account that can read the key items. Use a read-only account scoped to these items. |
 | `op-openai-ref` | yes | | 1Password secret reference of the OpenAI key, e.g. `op://<vault>/<item>/credential`. |
 | `op-gemini-ref` | yes | | 1Password secret reference of the Gemini key. |
+| `op-xai-ref` | no | `""` | Optional 1Password secret reference of an xAI key. When set, xAI is the next lane for a reviewer or tester that runs out of credit or quota (`REVIEW_XAI_MODEL`, default `grok-4.7`). Loaded in its own step; a failed read only means no fallback. Empty: a lane out of credit is BLOCKED, as before. Use a CI-only key with a spending cap. |
+| `xai-model` | no | `""` | Optional `REVIEW_XAI_MODEL` for the fallback lane; empty keeps the script's default. |
 | `github-token` | yes | | Token the script uses to read the PR and post its comment (`secrets.GITHUB_TOKEN`). |
 | `gov06-signoff` | no | `"0"` | `"1"` also posts the `Reviewed-by-agent` / `Tested-by-agent` sign-off comments, each naming the full 40-character head sha. |
 | `builder-vendor` | no | `anthropic` | The authoring agent's company, never used for either role (`anthropic`, `openai`, `xai`, `gemini`, `google`). |
