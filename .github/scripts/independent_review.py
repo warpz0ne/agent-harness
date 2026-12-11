@@ -38,9 +38,27 @@ up, not blocking". A negative verdict with no rated finding, or with a finding-s
 blocks. With "any", every negative verdict blocks (the earlier rule). Any other value fails the run.
 Exit 3 = BLOCKED: a vendor key is missing, the builder holds a role, or a vendor hit a limit that no fallback lane could
 take (no override applies).
+
+Routing file (REVIEW_ROUTING_FILE, default 'review-routing.json'; 'none' turns the lookup off): read through the REST
+contents API at the pull request's BASE commit, never from its head, so a PR cannot choose its own judges. Missing (404):
+everything above applies unchanged. Present: it must validate strictly (see parse_routing) or the run is BLOCKED (exit 3)
+before any model call. A valid file replaces REVIEW_ORDER, the model inputs and the xAI credit lane: each role walks its
+own ordered list of {vendor, model} entries. An entry that cannot complete the role (any vendor limit, an error after the
+retries, an incomplete reply even after one split of the part in two halves, a missing or malformed verdict) hands the
+WHOLE role to the next entry, which starts again from the first part, so one model signs each role. A real negative
+verdict is the review working: it never moves to another entry. Entries without a key are skipped. The reviewer is
+chosen first; the tester never uses the reviewer's company; neither list may name the builder's company. No entry
+left: BLOCKED (exit 3), never a pass.
+The file is only the DEFAULT ORDER, never a state: nothing here writes it or stores a "current model". Every run (each
+push, re-run or new head) starts again at the first entry of each list; a fallback lasts for that one run and head. A
+kept result from an earlier run is built on only when the role's first entry signed it (kept_result_usable); one a
+fallback entry signed is never carried over. A vendor call that does not finish within REVIEW_VENDOR_TIMEOUT seconds
+(default 600, the whole call, not just one socket read) is a timeout: never retried, it fails the entry. Without a
+routing file none of this applies: a socket timeout is retried like any dropped connection, as before. The comment's
+'Routing' block lists each fallback (which model failed, why, which took over) or says no fallback was needed.
 Stdlib only. API keys come from environment variables and are never printed.
 """
-import base64, difflib, hashlib, hmac, http.client, json, os, re, secrets, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request
+import base64, difflib, hashlib, hmac, http.client, json, os, re, secrets, sys, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 PR = int(os.environ.get("PR_NUMBER") or 0)
@@ -350,6 +368,13 @@ ROLE = {
                "or 'VERDICT: FAIL' (fail only when a risky change is untested or a test is wrong). Then at most "
                "8 items, one per line: '<blocker|major|minor> | file | gap | test to add'."),
 }
+# The tester brief when the routing file sets tester_terse: the same verdict and finding format, nothing else, so the
+# reply spends as few output tokens as possible (a long reply is what runs into MAX_TOKENS).
+TESTER_TERSE = ("You are the INDEPENDENT TESTER; the author is a different vendor's AI agent. Judge whether the tests in "
+                "this pull request verify the changed behaviour. First line exactly 'VERDICT: PASS' or 'VERDICT: FAIL' "
+                "(fail only when a risky change is untested or a test is wrong). Then only finding lines, at most 8, "
+                "one terse line each: '<blocker|major|minor> | file | gap | test to add'. Nothing else: do not restate "
+                "the diff, the file list or these rules; no summary, no explanation, no praise.")
 
 
 def guard():
@@ -504,18 +529,76 @@ def _error_body(e):
         return ""
 
 
-def post(url, headers, body, attempts=3, sleep=time.sleep):
+class VendorTimeout(TimeoutError):
+    """A vendor call that did not answer in time: a socket timeout (connect or read) or the whole call running past
+    VENDOR_TIMEOUT seconds (a hung or trickling reply). Raised only in a routed run (post's `routed`) and never retried
+    there: it fails the entry and the role moves to the next entry. Without a routing file a timeout is retried."""
+
+    def __init__(self, vendor, seconds):
+        super().__init__(f"{vendor or 'vendor'}: no reply within {seconds} s")
+        self.vendor, self.seconds = vendor, seconds
+
+
+# Wall-clock bound on ONE vendor call (connect, send, wait, read the whole reply), in seconds. The socket timeout alone
+# only bounds each read, so a reply that trickles in byte by byte could run for ever; this bounds the whole call.
+VENDOR_TIMEOUT = _int(os.environ.get("REVIEW_VENDOR_TIMEOUT"), 600, 30, 3600)
+
+
+def _is_timeout(e):
+    """True for a socket timeout, raised directly (read) or wrapped in a URLError (connect)."""
+    return isinstance(e, TimeoutError) or (isinstance(e, urllib.error.URLError) and isinstance(e.reason, TimeoutError))
+
+
+def _bounded(fn, seconds, vendor=""):
+    """fn() in a daemon thread, waited on for at most `seconds`: its result, its exception, or VendorTimeout when it
+    has not finished. A call left running is abandoned (its socket timeout ends it later); its result is never used."""
+    box = {}
+
+    def run():
+        try:
+            box["ok"] = fn()
+        except BaseException as e:        # handed to the caller as it is
+            box["err"] = e
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise VendorTimeout(vendor, seconds)
+    if "err" in box:
+        raise box["err"]
+    return box["ok"]
+
+
+# True while main() runs with a routing file (set from load_routing's result). Only a routed run has a next entry to
+# fall back to, so only a routed run bounds each call by wall clock and turns a timeout into an at-once failure; the
+# default lanes keep the plain behaviour (socket timeout 600 s, timeouts retried like any dropped connection).
+ROUTED = False
+
+
+def post(url, headers, body, attempts=3, sleep=time.sleep, timeout=None, routed=None):
     """POST JSON with retries on dropped connections, 429 and 5xx (backoff 5 s, 15 s). A quota or credit limit
     (limit_kind) raises VendorLimit at once, never retried; a rate-limit that still fails after the last attempt raises
     VendorLimit(kind 'rate-limit'). A 429 or 413 saying the request is too large is an ordinary HTTP error, raised at
-    once. Other HTTP errors raise as before."""
+    once. Other HTTP errors raise as before.
+    routed (default: ROUTED): in a routed run each attempt is bounded by `timeout` seconds of wall clock (VENDOR_TIMEOUT
+    by default, also the socket timeout) and a timeout of either kind raises VendorTimeout at once, never retried, so a
+    hung vendor costs one bounded wait and the role moves to its next entry. Without a routing file none of that
+    applies: the socket timeout is `timeout` (600 s by default), there is no wall-clock bound, and a socket timeout is
+    retried like any other transient error."""
     data = json.dumps(body).encode()
     vendor = vendor_of(url)
+    routed = ROUTED if routed is None else routed
+    limit = (VENDOR_TIMEOUT if routed else 600) if timeout is None else timeout
+
+    def send(req):
+        with urllib.request.urlopen(req, timeout=limit) as r:
+            return json.load(r)
     for i in range(attempts):
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers})
         try:
-            with urllib.request.urlopen(req, timeout=600) as r:
-                return json.load(r)
+            return _bounded(lambda: send(req), limit, vendor) if routed else send(req)
+        except VendorTimeout:
+            raise
         except urllib.error.HTTPError as e:
             text = _error_body(e) if e.code in (402, 403, 429) else ""
             kind = limit_kind(e.code, text, vendor) if e.code in (402, 403, 429) else None
@@ -527,7 +610,9 @@ def post(url, headers, body, attempts=3, sleep=time.sleep):
                 raise VendorLimit(vendor, kind) from None
             if e.code not in (429, 500, 502, 503, 504) or i == attempts - 1:
                 raise
-        except TRANSIENT:
+        except TRANSIENT as e:
+            if routed and _is_timeout(e):
+                raise VendorTimeout(vendor, limit) from None
             if i == attempts - 1:
                 raise
         sleep(5 * (3 ** i))
@@ -584,8 +669,13 @@ def _add_usage(vendor, inp, cached, out):
 
 
 def usage_usd(vendor, u):
-    """Estimated cost: uncached input, cached input and output (reasoning/thinking included) at PRICES."""
-    p = PRICES.get(vendor, (0, 0, 0))
+    """Estimated cost: uncached input, cached input and output (reasoning/thinking included) at PRICES. `vendor` may be
+    a routing entry id 'vendor/model': a model other than the vendor's default is priced from its own list price."""
+    v, _, model = vendor.partition("/")
+    if model and model != MODELS.get(v):
+        p = model_prices(v, model) if v in FALLBACK_PRICES else (0, 0, 0)
+    else:
+        p = PRICES.get(v, (0, 0, 0))
     return ((u["in"] - u["cached"]) * p[0] + u["cached"] * p[1] + u["out"] * p[2]) / 1e6
 
 
@@ -605,15 +695,17 @@ def usage_record(by_role=None, fallback=None):
 
 
 def usage_line(rec):
-    parts = [f"{r} {MODELS.get(v, v)}: {u['in']:,} in ({u['cached']:,} cached), {u['out']:,} out, {u['calls']} call(s), "
+    name = lambda v: v.partition("/")[2] if "/" in v else MODELS.get(v, v)
+    parts = [f"{r} {name(v)}: {u['in']:,} in ({u['cached']:,} cached), {u['out']:,} out, {u['calls']} call(s), "
              f"~${u['usd']:.2f}" for r in ROLES for v, u in rec[r]["vendors"].items()]
     return "; ".join(parts) + f"; total ~${sum(rec[r]['usd'] for r in ROLES):.2f} (estimate)"
 
 
-def openai(system, data):
+def openai(system, data, model=None, max_out=None):
+    """model / max_out: a routing entry's model and max_output_tokens (None = REVIEW_OPENAI_MODEL and its cap)."""
     r = post("https://api.openai.com/v1/responses", {"Authorization": f"Bearer {OAI}"},
-             {"model": OAI_MODEL, "instructions": instructions(system), "input": framed(data),
-              "reasoning": {"effort": EFFORT["openai"]}, "max_output_tokens": OAI_MAX_OUT})
+             {"model": model or OAI_MODEL, "instructions": instructions(system), "input": framed(data),
+              "reasoning": {"effort": EFFORT["openai"]}, "max_output_tokens": max_out or OAI_MAX_OUT})
     u = _d(r.get("usage"))
     _add_usage("openai", _n(u.get("input_tokens")), _n(_d(u.get("input_tokens_details")).get("cached_tokens")),
                _n(u.get("output_tokens")))
@@ -622,13 +714,14 @@ def openai(system, data):
     return "".join(c.get("text", "") for o in r.get("output", []) if o.get("type") == "message" for c in o.get("content", []))
 
 
-def gemini(system, data):
+def gemini(system, data, model=None, max_out=None):
     # Implicit caching (Gemini 2.5+) applies to a repeated prefix automatically (unverified for this model). Explicit
     # cachedContent is not used: the fixed prefix is far below its minimum size and it bills storage per hour.
-    r = post(f"https://generativelanguage.googleapis.com/v1beta/models/{GEM_MODEL}:generateContent",
+    # model / max_out: a routing entry's model (validated by parse_routing: no '/', no '..') and maxOutputTokens.
+    r = post(f"https://generativelanguage.googleapis.com/v1beta/models/{model or GEM_MODEL}:generateContent",
              {"x-goog-api-key": GEM}, {"systemInstruction": {"parts": [{"text": instructions(system)}]},
                                        "contents": [{"role": "user", "parts": [{"text": framed(data)}]}],
-                                       "generationConfig": {"maxOutputTokens": GEM_MAX_OUT,
+                                       "generationConfig": {"maxOutputTokens": max_out or GEM_MAX_OUT,
                                                             "thinkingConfig": {"thinkingLevel": EFFORT["gemini"]}}})
     u = _d(r.get("usageMetadata"))
     _add_usage("gemini", _n(u.get("promptTokenCount")), _n(u.get("cachedContentTokenCount")),
@@ -639,12 +732,12 @@ def gemini(system, data):
     return "".join(p.get("text", "") for c in cands[:1] for p in (c.get("content") or {}).get("parts", []))
 
 
-def xai(system, data):
-    """xAI through its OpenAI-compatible Chat Completions API (the credit fallback lane)."""
+def xai(system, data, model=None, max_out=None):
+    """xAI through its OpenAI-compatible Chat Completions API (the credit fallback lane, or a routing entry)."""
     r = post(XAI_URL, {"Authorization": f"Bearer {XAI}"},
-             {"model": XAI_MODEL, "messages": [{"role": "system", "content": instructions(system)},
-                                               {"role": "user", "content": framed(data)}],
-              "max_tokens": XAI_MAX_OUT})
+             {"model": model or XAI_MODEL, "messages": [{"role": "system", "content": instructions(system)},
+                                                        {"role": "user", "content": framed(data)}],
+              "max_tokens": max_out or XAI_MAX_OUT})
     u = _d(r.get("usage"))
     _add_usage("xai", _n(u.get("prompt_tokens")), _n(_d(u.get("prompt_tokens_details")).get("cached_tokens")),
                _n(u.get("completion_tokens")))
@@ -680,6 +773,259 @@ def blockers(builder):
             out.append(f"the {role} lane needs {v} and its API key is missing or empty")
         if v == builder:
             out.append(f"the {role} lane needs {v}, which is the builder's own company")
+    return out
+
+
+# ---- Routing file: ordered reviewer and tester entries, read from the base branch -----------------------------------
+# The file lives in the consuming repository (default review-routing.json at its root) and is read at the pull
+# request's BASE sha through the REST contents API, never from the head: a PR cannot pick its own judges. Missing (404):
+# the inputs above decide, exactly as before. Present but invalid: BLOCKED, never a silent default.
+ROUTING_FILE = (os.environ.get("REVIEW_ROUTING_FILE") or "review-routing.json").strip()
+ROUTING_MAX_BYTES = 8192
+ROUTING_MAX_ENTRIES = 8
+ROUTING_CONTEXT_MAX = 1500
+ROUTING_VENDORS = {"openai": "openai", "google": "gemini", "gemini": "gemini", "xai": "xai"}
+ROUTING_KEYS = {"version", "reviewer", "tester", "tester_areas", "tester_terse", "reviewer_context"}
+ENTRY_KEYS = {"vendor", "model", "max_output_tokens"}
+MAX_OUT_RANGE = {"openai": (2000, 128000), "gemini": (2000, 65536), "xai": (2000, 128000)}
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
+ROUTING_SEGMENT = re.compile(r"[A-Za-z0-9._-]+\Z")
+SIGNER = re.compile(r"(openai|gemini|xai)/[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
+SIGNOFF_PREFIX = {"openai": "openai-", "gemini": "google-", "xai": "xai-"}
+BISECT_DEPTH = 1         # an incomplete reply is retried once as two halves (by file) on the same model
+
+
+class RoutingError(ValueError):
+    """The routing file is unreadable or invalid: the run is BLOCKED (exit 3) before any model call."""
+
+
+class EntryFailed(Exception):
+    """A routing entry could not complete its role (limit, error, incomplete reply, no verdict): try the next entry."""
+
+
+def _short(x):
+    return repr(str(x)[:40])
+
+
+def routing_path_ok(path):
+    """A plain relative path (segments of letters, digits, '.', '_', '-'; no '.' or '..' segment), or 'none'."""
+    if path == "none":
+        return True
+    parts = path.split("/")
+    return (0 < len(path) <= 200 and all(ROUTING_SEGMENT.match(p) for p in parts)
+            and not any(p in (".", "..") for p in parts))
+
+
+def _no_dupes(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise RoutingError(f"duplicate key {_short(k)}")
+        out[k] = v
+    return out
+
+
+def entry_id(e):
+    """'vendor/model': how an entry is named in the comment and recorded as a role's signer in the kept state."""
+    return f"{e['vendor']}/{e['model']}"
+
+
+def entry_ident(e):
+    """The sign-off identity of an entry, in the same shape as VENDOR_IDS (e.g. 'google-gemini-4-carbon')."""
+    return SIGNOFF_PREFIX[e["vendor"]] + e["model"]
+
+
+def parse_routing(raw, builder):
+    """Validate the routing file's bytes strictly; return {'reviewer': [entry], 'tester': [entry], 'tester_areas',
+    'tester_terse', 'reviewer_context'} with each entry {'vendor' (openai|gemini|xai), 'model', 'max_out' or None}.
+    Raises RoutingError naming the first problem: size cap, not JSON, duplicate or unknown key, version other than 1,
+    an empty or overlong list, an unknown vendor, a bad model name, max_output_tokens out of the vendor's range, a
+    duplicate entry, the builder's own company in either list, a non-boolean flag, a reviewer_context that is not a
+    short plain string, or lists that allow no reviewer and tester on two different companies."""
+    if len(raw) > ROUTING_MAX_BYTES:
+        raise RoutingError(f"larger than {ROUTING_MAX_BYTES} bytes")
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dupes)
+    except RoutingError:
+        raise
+    except (UnicodeDecodeError, ValueError):
+        raise RoutingError("not valid UTF-8 JSON") from None
+    if not isinstance(data, dict):
+        raise RoutingError("the top level must be a JSON object")
+    unknown = sorted(set(data) - ROUTING_KEYS)
+    if unknown:
+        raise RoutingError("unknown key(s): " + ", ".join(_short(k) for k in unknown[:5]))
+    if type(data.get("version")) is not int or data["version"] != 1:
+        raise RoutingError("version must be 1")
+    out = {"tester_areas": False, "tester_terse": False, "reviewer_context": ""}
+    for role in ROLES:
+        lst = data.get(role)
+        if not isinstance(lst, list) or not 1 <= len(lst) <= ROUTING_MAX_ENTRIES:
+            raise RoutingError(f"'{role}' must be a list of 1 to {ROUTING_MAX_ENTRIES} entries")
+        entries = []
+        for i, e in enumerate(lst, 1):
+            where = f"{role} entry {i}"
+            if not isinstance(e, dict):
+                raise RoutingError(f"{where} must be an object")
+            unk = sorted(set(e) - ENTRY_KEYS)
+            if unk:
+                raise RoutingError(f"{where}: unknown key(s): " + ", ".join(_short(k) for k in unk[:5]))
+            name = e.get("vendor")
+            if not isinstance(name, str) or name not in ROUTING_VENDORS:
+                raise RoutingError(f"{where}: vendor must be one of openai, google, gemini, xai")
+            v = ROUTING_VENDORS[name]
+            model = e.get("model")
+            if not isinstance(model, str) or not MODEL_NAME.match(model):
+                raise RoutingError(f"{where}: model must be a plain model name (letters, digits, '.', '_', '-')")
+            mo = e.get("max_output_tokens")
+            lo, hi = MAX_OUT_RANGE[v]
+            if "max_output_tokens" in e and (type(mo) is not int or not lo <= mo <= hi):
+                raise RoutingError(f"{where}: max_output_tokens must be a whole number from {lo} to {hi} for {name}")
+            if v == builder:
+                raise RoutingError(f"{where} names {name}, the builder's own company; neither list may hold it")
+            if any(x["vendor"] == v and x["model"] == model for x in entries):
+                raise RoutingError(f"{where} repeats an earlier entry")
+            entries.append({"vendor": v, "model": model, "max_out": mo})
+        out[role] = entries
+    for k in ("tester_areas", "tester_terse"):
+        if k in data:
+            if type(data[k]) is not bool:
+                raise RoutingError(f"'{k}' must be true or false")
+            out[k] = data[k]
+    if "reviewer_context" in data:
+        c = data["reviewer_context"]
+        if not isinstance(c, str) or len(c) > ROUTING_CONTEXT_MAX:
+            raise RoutingError(f"'reviewer_context' must be a string of at most {ROUTING_CONTEXT_MAX} characters")
+        if any(unicodedata.category(ch) in ("Cc", "Cf") and ch != "\n" for ch in c):
+            raise RoutingError("'reviewer_context' may not hold control or invisible format characters")
+        out["reviewer_context"] = c.strip()
+    if not any(r["vendor"] != t["vendor"] for r in out["reviewer"] for t in out["tester"]):
+        raise RoutingError("no reviewer entry and tester entry are on two different companies")
+    return out
+
+
+def load_routing(base_sha, builder, fetch=None, path=None):
+    """The validated routing file at the pull request's BASE commit, or None when there is none (HTTP 404, or the
+    path 'none'). Read only through gh() (the REST contents API) at `base_sha`, never at the head. Raises
+    RoutingError on a bad path or sha, any other read failure (fail closed) or an invalid file."""
+    path = ROUTING_FILE if path is None else path
+    if path == "none":
+        return None
+    if not routing_path_ok(path):
+        raise RoutingError("REVIEW_ROUTING_FILE must be a plain relative path (or 'none')")
+    if not isinstance(base_sha, str) or not SHA40.match(base_sha):
+        raise RoutingError("the pull request's base sha is not a full commit sha")
+    fetch = fetch or gh
+    try:
+        meta = fetch(f"/repos/{REPO}/contents/{urllib.parse.quote(path)}?ref={base_sha}")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise RoutingError(f"could not be read from the base commit (HTTP {e.code})") from None
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, ValueError) as e:
+        raise RoutingError(f"could not be read from the base commit ({type(e).__name__})") from None
+    if not isinstance(meta, dict) or meta.get("type") != "file" or meta.get("encoding") != "base64":
+        raise RoutingError("is not a regular file (the contents API did not return it as base64)")
+    if type(meta.get("size")) is not int or meta["size"] > ROUTING_MAX_BYTES:
+        raise RoutingError(f"larger than {ROUTING_MAX_BYTES} bytes")
+    try:
+        raw = base64.b64decode(str(meta.get("content") or ""))
+    except ValueError:
+        raise RoutingError("content is not valid base64") from None
+    return parse_routing(raw, builder)
+
+
+def routing_blockers(routing, builder):
+    """Why a routed run cannot start (empty when it can): a role with no entry holding an API key, or no keyed reviewer
+    and tester entries on two different companies. The builder is refused by parse_routing already."""
+    avail = {r: [e for e in routing[r] if key_for(e["vendor"]) and e["vendor"] != builder] for r in ROLES}
+    out = [f"no {r} entry in the routing file has an API key" for r in ROLES if not avail[r]]
+    if not out and not any(a["vendor"] != b["vendor"] for a in avail["reviewer"] for b in avail["tester"]):
+        out.append("no keyed reviewer and tester entries in the routing file are on two different companies")
+    return out
+
+
+def routing_config(routing):
+    """What of the routing file changes the prompts or the chunks (for tool_config). The lists themselves are not in
+    it: a kept state is checked against them by its recorded signers (signer_allowed)."""
+    return ["routing", routing["tester_areas"], routing["tester_terse"],
+            hashlib.sha256(routing["reviewer_context"].encode()).hexdigest()[:16]]
+
+
+def signer_allowed(prev, role, routing, builder):
+    """True when a kept state's signer for `role` is still an entry of that role's list and not the builder's company."""
+    s = (prev.get("signers") or {}).get(role)
+    return (isinstance(s, str) and s in {entry_id(e) for e in routing[role]}
+            and s.split("/", 1)[0] != builder)
+
+
+def first_entry(routing, role):
+    """The entry a run picks first for `role`: the first one in the list with an API key (None when none has one).
+    Every run starts here; nothing a run does (a failure, a fallback) is remembered as a new starting point."""
+    return next((e for e in routing[role] if key_for(e["vendor"])), None)
+
+
+def kept_result_usable(prev, role, routing):
+    """True when a kept state's result for `role` may be built on (reused, made incremental, resumed): it was signed
+    by the entry this run picks first for that role. A result signed by a fallback entry is never carried onto a later
+    run: the role then gets a fresh full review that starts on its first entry."""
+    first = first_entry(routing, role)
+    return bool(prev and first and (prev.get("signers") or {}).get(role) == entry_id(first))
+
+
+def ask_chunk(role, pieces, label, ask, depth=0):
+    """One part for one routing entry. `pieces`: [(filename, diff piece)]; ask(text, label) calls the model. Returns
+    the reply texts (one, or one per half). An incomplete reply is retried once as two halves split by file (up to
+    BISECT_DEPTH) on the same model; any vendor limit, timeout, error, incomplete reply after that, or a reply without a
+    valid verdict line raises EntryFailed. A valid verdict, negative or not, is returned: it is the review's answer."""
+    text = "".join(p + "\n" for _, p in pieces)
+    try:
+        reply = ask(text, label)
+    except Incomplete as e:
+        names = list(dict.fromkeys(n for n, _ in pieces))
+        if depth < BISECT_DEPTH and len(names) >= 2:
+            first = set(names[:len(names) // 2])
+            a = [x for x in pieces if x[0] in first]
+            b = [x for x in pieces if x[0] not in first]
+            return (ask_chunk(role, a, f"{label} (half 1 of 2)", ask, depth + 1)
+                    + ask_chunk(role, b, f"{label} (half 2 of 2)", ask, depth + 1))
+        raise EntryFailed(f"incomplete reply ({e})" + (" after splitting the part in two" if depth else "")) from None
+    except VendorLimit as e:
+        raise EntryFailed(f"vendor limit ({e.kind})") from None
+    except VendorTimeout as e:
+        raise EntryFailed(f"timeout ({e})") from None
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, KeyError, ValueError) as e:
+        raise EntryFailed(f"error ({type(e).__name__})") from None
+    if verdict(role, reply) is None:
+        raise EntryFailed("missing or malformed verdict")
+    return [reply]
+
+
+ROUTING_FOOTER = ("_The lists are a default order, not a state: a fallback lasts for this run and this head only and is "
+                  "never saved. The next run starts again at the first entry of each list._")
+
+
+def routing_section(events, signed):
+    """The comment's '### Routing' block: one line per event, '<role>: <model> <why>; <model> took over' (or 'no
+    entry left' when none did), then who signed; or one 'no fallback was needed' line naming the signing models.
+    events: [(role, 'vendor/model' or None, why, 'vendor/model' or None)]; signed: {role: 'vendor/model' or None}."""
+    who = ", ".join(f"{r} {signed.get(r) or 'none'}" for r in ROLES)
+    lines = []
+    for role, model, why, nxt in events:
+        if model is None:
+            lines.append(f"- {role}: {why}")
+        else:
+            lines.append(f"- {role}: {model} {why}; " + (f"{nxt} took over" if nxt else "no entry left, the role is BLOCKED"))
+    lines.append(f"- signed: {who}" if events else f"- no fallback was needed: {who} signed")
+    return "### Routing\n" + "\n".join(lines) + "\n\n" + ROUTING_FOOTER + "\n\n"
+
+
+def run_entry(role, groups, ask):
+    """Every part of a role on one entry, in order: [(area or None, pieces)]. ask(text, label, area). Returns all reply
+    texts; raises EntryFailed at the first part that cannot complete (no partial credit: the next entry starts over)."""
+    out, n = [], len(groups)
+    for i, (area, pieces) in enumerate(groups):
+        out += ask_chunk(role, pieces, f"{i + 1} of {n}", lambda t, lab, a=area: ask(t, lab, a))
     return out
 
 
@@ -747,18 +1093,67 @@ def split_part(part, size=CHUNK):
     return [f"{header} [part {i + 1}/{len(pieces)}]\n{c.rstrip(chr(10))}" for i, c in enumerate(pieces)]
 
 
-def chunk_files(named, size=CHUNK):
-    """Group (filename, diff part) pairs into chunks of at most `size` chars; returns [(text, {filenames})]. An
+def chunk_groups(named, size=CHUNK):
+    """Group (filename, diff part) pairs into chunks of at most `size` chars; returns [[(filename, piece)]]. An
     oversize part is first split on lines (split_part); only a single line longer than `size` stays whole."""
     pieces = [(n, q) for n, p in named for q in split_part(p, size)]
-    out, cur, names = [], "", set()
+    out, cur, length = [], [], 0
     for n, p in pieces:
-        if cur and len(cur) + len(p) > size:
-            out.append((cur, names)); cur, names = "", set()
-        cur += p + "\n"; names.add(n)
+        if cur and length + len(p) > size:
+            out.append(cur); cur, length = [], 0
+        cur.append((n, p)); length += len(p) + 1
     if cur:
-        out.append((cur, names))
+        out.append(cur)
     return out
+
+
+def chunk_files(named, size=CHUNK):
+    """Group (filename, diff part) pairs into chunks of at most `size` chars; returns [(text, {filenames})] (see
+    chunk_groups)."""
+    return [("".join(p + "\n" for _, p in g), {n for n, _ in g}) for g in chunk_groups(named, size)]
+
+
+# Tester areas (routing file 'tester_areas'): files are grouped by area, in this order, before size-splitting, so each
+# part the tester sees is one coherent kind of change.
+AREAS = ("server/src", "browser JS", "tests", "e2e", "docs", "config", "other")
+BROWSER_DIRS = {"public", "static", "web", "www", "client", "frontend", "browser", "assets", "ui"}
+BROWSER_EXT = {".jsx", ".tsx", ".vue", ".svelte", ".css", ".scss", ".html", ".htm"}
+JS_EXT = {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"}
+CONFIG_EXT = {".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".json", ".jsonc", ".json5", ".env", ".lock",
+              ".properties", ".plist", ".tf", ".hcl"}
+
+
+def area_of(path):
+    """The tester area of one changed file (one of AREAS), from its path alone."""
+    p = path.lower()
+    parts = p.split("/")
+    dirs, base = parts[:-1], parts[-1]
+    ext = os.path.splitext(base)[1]
+    if any(d in ("e2e", "playwright", "cypress") for d in dirs) or ".e2e." in base:
+        return "e2e"
+    if (any(d in ("test", "tests", "__tests__", "spec", "specs") for d in dirs) or base.startswith("test_")
+            or re.search(r"(_test\.py|\.(test|spec)\.[a-z]+)$", base)):
+        return "tests"
+    if is_doc(p) or "docs" in dirs:
+        return "docs"
+    if (p.startswith(".github/") or base in CONFIG_NAMES or base in LOCKFILES or ext in CONFIG_EXT
+            or base.startswith(("tsconfig", "dockerfile", ".eslintrc", ".env"))):
+        return "config"
+    if ext in BROWSER_EXT or (ext in JS_EXT and any(d in BROWSER_DIRS for d in dirs)):
+        return "browser JS"
+    if ext in CODE_EXT and ext not in (".md", ".txt"):
+        return "server/src"
+    return "other"
+
+
+def role_groups(names, by_name, areas=False, size=None):
+    """The parts of one role: [(area or None, [(filename, piece)])], files in the given order; with `areas`, grouped
+    by area_of() in AREAS order first, then size-split within each area."""
+    size = CHUNK if size is None else size
+    named = [(n, by_name[n]) for n in names]
+    if not areas:
+        return [(None, g) for g in chunk_groups(named, size)]
+    return [(a, g) for a in AREAS for g in chunk_groups([x for x in named if area_of(x[0]) == a], size)]
 
 
 def chunks(parts, size=CHUNK):
@@ -789,16 +1184,18 @@ def role_passed(role, texts, block_on=None):
     return bool(texts) and all(chunk_outcome(role, t, block_on) != "fail" for t in texts)
 
 
-def signoff(role, texts, head_sha, files_reviewed, complete=True, scope="", vendors=None):
+def signoff(role, texts, head_sha, files_reviewed, complete=True, scope="", vendors=None, ident=None):
     """GOV-06 sign-off block carrying the role's true verdict for this exact head (the full 40-character sha).
     `complete` is False when the review did not cover the whole diff (unreadable files, oversize PR):
     then the sign-off is always REQUEST-CHANGES / FAIL. `scope` says how this run covered the diff. `vendors` names
-    the vendor(s) whose verdicts these are (never a vendor that did not do the work)."""
+    the vendor(s) whose verdicts these are (never a vendor that did not do the work); `ident`, when given (a routed
+    run), is the identity of the one routing entry that signed the role and replaces it."""
     ok = complete and role_passed(role, texts)
+    who = ident or agent_id(role, vendors)
     if role == "reviewer":
-        return (f"Reviewed-by-agent: {agent_id(role, vendors)} @ {head_sha}\n"
+        return (f"Reviewed-by-agent: {who} @ {head_sha}\n"
                 f"Review-verdict: {'APPROVE' if ok else 'REQUEST-CHANGES'}")
-    return (f"Tested-by-agent: {agent_id(role, vendors)} @ {head_sha}\n"
+    return (f"Tested-by-agent: {who} @ {head_sha}\n"
             f"Test-verdict: {'PASS' if ok else 'FAIL'}\n"
             f"Test-evidence: independent test-adequacy review of the full PR diff ({files_reviewed} files{scope}); "
             f"test suites themselves run in CI")
@@ -1212,9 +1609,10 @@ def state_key():
     return hmac.new(k.encode(), b"independent-review-state-v1", hashlib.sha256).digest() if k else None
 
 
-def tool_config(builder=None):
+def tool_config(builder=None, routing=None):
     """Changes whenever the trusted script, its model settings, the vendor order or the builder vendor change; old
-    state is then not reused. builder: the normalized REVIEW_BUILDER_VENDOR (read from the environment if None)."""
+    state is then not reused. builder: the normalized REVIEW_BUILDER_VENDOR (read from the environment if None).
+    routing: the validated routing file, when one is in use (its prompt- and chunk-shaping settings; routing_config)."""
     if builder is None:
         builder = builder_vendor(os.environ.get("REVIEW_BUILDER_VENDOR"))
     try:
@@ -1226,7 +1624,8 @@ def tool_config(builder=None):
                                       DOCS_OAI_EFFORT, DOCS_GEM_THINKING, XAI_MODEL, XAI_MAX_OUT,
                                       list(VENDORS), list(FALLBACK_LANES), builder] + ([DEFAULTS] if REVIEW_ORDER != "openai-first" else [])
                                      + ([BLOCK_ON] if BLOCK_ON != "any" else [])
-                                     + ([ARCH_SECTION] if arch_check_applies() else [])).encode()).hexdigest()[:32]
+                                     + ([ARCH_SECTION] if arch_check_applies() else [])
+                                     + (routing_config(routing) if routing else [])).encode()).hexdigest()[:32]
 
 
 def encode_state(state, key):
@@ -1242,6 +1641,11 @@ def _vendor_map(x):
     """The optional per-role vendor record: {role: [vendor, ...]} with known vendor names only."""
     return isinstance(x, dict) and all(r in ROLES and isinstance(vs, list) and all(v in KNOWN_VENDORS for v in vs)
                                        for r, vs in x.items())
+
+
+def _signer_map(x):
+    """The optional per-role signer record of a routed run: {role: 'vendor/model'}."""
+    return isinstance(x, dict) and all(r in ROLES and isinstance(s, str) and SIGNER.match(s) for r, s in x.items())
 
 
 def _lines(x):
@@ -1278,7 +1682,7 @@ def read_state(body, key, repo, pr, cfg):
               and isinstance(st.get("findings"), dict)
               and all(isinstance(st["findings"].get(r), str) for r in ROLES)
               and st.get("resume") in (True, False) and isinstance(st.get("done"), dict)
-              and _vendor_map(st.get("vendors", {}))
+              and _vendor_map(st.get("vendors", {})) and _signer_map(st.get("signers", {}))
               and all(_lines(st.get(k, [])) for k in ("limits", "earlier_limits"))
               and isinstance(st.get("done_text"), dict) and isinstance(st.get("usage", {}), dict)
               and (not st["resume"] or (not st["complete"] and all(
@@ -1351,6 +1755,8 @@ def stop_if_head_moved(expected, when):
 
 
 def main():
+    global ROUTED
+    ROUTED = False
     if not (REPO and PR and GH):
         sys.exit("GITHUB_REPOSITORY, PR_NUMBER and GITHUB_TOKEN are required")
     bad = [x for x in NEVER_SEND_GLOBS if not privacy_prefix_allowed(x)]
@@ -1368,16 +1774,29 @@ def main():
         arch_scope()
     except ValueError as e:
         sys.exit(f"bad architecture scope: {e}")
-    blocked = blockers(builder)
-    if blocked:  # nothing is replaced and nothing is sent: a lane that cannot run fails the whole run, loudly
-        for line in blocked:
-            print(f"independent-review: BLOCKED: {line}", file=sys.stderr)
-        print("independent-review: BLOCKED: no other vendor takes the lane's place. Fix the key or the builder setting "
-              "and re-run.", file=sys.stderr)
-        sys.exit(EXIT_QUOTA)
+    if not routing_path_ok(ROUTING_FILE):
+        sys.exit("bad REVIEW_ROUTING_FILE (a plain relative path such as review-routing.json, or 'none')")
     reset_usage()
     pr = gh(f"/repos/{REPO}/pulls/{PR}")
     head_sha = pr["head"]["sha"]
+    # The routing file, from the BASE commit only (never the head: a PR cannot choose its own judges).
+    try:
+        routing = load_routing((pr.get("base") or {}).get("sha"), builder)
+    except RoutingError as e:
+        print(f"independent-review: BLOCKED: the routing file {ROUTING_FILE} on the base branch is not usable: {e}. "
+              "Nothing was sent and nothing falls back to the default lanes. Fix or remove the file on the base "
+              "branch and re-run.", file=sys.stderr)
+        sys.exit(EXIT_QUOTA)
+    ROUTED = routing is not None        # post(): wall-clock bound and timeout-means-fallback only in a routed run
+    blocked = routing_blockers(routing, builder) if routing else blockers(builder)
+    if blocked:  # nothing is replaced and nothing is sent: a lane that cannot run fails the whole run, loudly
+        for line in blocked:
+            print(f"independent-review: BLOCKED: {line}", file=sys.stderr)
+        print("independent-review: BLOCKED: " + ("no entry outside the routing file takes a role. Fix the keys or the "
+                                                 "file on the base branch and re-run." if routing else
+                                                 "no other vendor takes the lane's place. Fix the key or the builder "
+                                                 "setting and re-run."), file=sys.stderr)
+        sys.exit(EXIT_QUOTA)
     files, page = [], 1
     while True:
         batch = gh(f"/repos/{REPO}/pulls/{PR}/files?per_page=100&page={page}")
@@ -1398,11 +1817,18 @@ def main():
     hashes = {n: patch_hash(part) for n, part, _ in entries}
     n_data = sum(1 for e in entries if e[2])
     n_priv = sum(1 for e in entries if e[2] and f"[{PRIVACY_ONLY_KIND}:" in e[1])   # included in n_data
-    key, cfg = state_key(), tool_config(builder)
+    key, cfg = state_key(), tool_config(builder, routing)
     prev, prev_why = previous_state(comments, BOT_LOGIN, key, REPO, PR, cfg)
     if prev is not None and any(builder in state_vendors(prev, r) for r in ROLES):
         # kept results by the builder's own company are never reused, resumed or built on: full review
         prev, prev_why = None, "previous review used the builder's vendor"
+    if prev is not None and routing is not None:
+        gone = [r for r in ROLES if not signer_allowed(prev, r, routing, builder)]
+        if gone:      # a kept verdict whose signer is no longer listed (or never recorded) is not built on
+            prev, prev_why = None, f"previous {gone[0]} signer is not in the routing file's {gone[0]} list"
+    if prev is not None and routing is None and any(state_vendors(prev, r) != [DEFAULTS[r]] for r in ROLES):
+        # a kept result that a credit-fallback lane produced is never carried on: this run starts on the default lanes
+        prev, prev_why = None, "previous review was signed by a fallback lane; fallbacks are never carried to a new run"
     force = os.environ.get("REVIEW_FULL") == "1"
     summarized = {e[0] for e in entries if e[2]}
     no_blob = sorted(f["filename"] for f in files if f["filename"] in summarized and not blob_sha(f))
@@ -1474,49 +1900,165 @@ def main():
                 if ok and not delta["calls"]:
                     u["calls"] += 1              # a successful call that reported no usage still counts as a call
 
-    for i in range(max(len(g) for g in groups.values())):
+    # ---- Routed run (a routing file on the base branch): each role walks its own ordered entry list ----
+    route_notes = []                             # one line per entry skipped, tried and failed, or signing (log)
+    route_events = []                            # (role, 'vendor/model' or None, why, 'vendor/model' tried next or None)
+    signer = {r: None for r in ROLES}            # the one entry that signed each role
+    role_mode = {r: mode for r in ROLES}         # 'full' for a role that could not build on its kept signer
+    sends_used = {r: list(sends[r]) for r in ROLES}
+    parts_used = {r: 0 for r in ROLES}
+
+    def call_entry(role, e, ctx):
+        v, eid = e["vendor"], entry_id(e)
+        before, ok = dict(USAGE[v]), False
+        if v not in tried[role]:
+            tried[role].append(v)
+        brief = TESTER_TERSE if role == "tester" and routing["tester_terse"] else ROLE[role]
+        try:
+            reply = vendor_fn(v)(brief, ctx, model=e["model"], max_out=e["max_out"]).strip()
+            ok = True
+            return reply
+        finally:
+            delta = {k: USAGE[v][k] - before[k] for k in before}
+            if ok or delta["calls"]:
+                u = by_role[role].setdefault(eid, {"in": 0, "cached": 0, "out": 0, "calls": 0})
+                for k in u:
+                    u[k] += delta[k]
+                if ok and not delta["calls"]:
+                    u["calls"] += 1
+
+    def run_routed():
+        """The reviewer first, then the tester on another company than the reviewer's actual one. Returns the
+        `stopped` tuple when a role has no entry left (BLOCKED), else None."""
+        nonlocal too_big
+        too_big = False
+        all_names = [n for n, _, _ in entries]
+        full_list = file_list(files, entries, unreadable, all_names, "full")
+        advice = ("\n\nAdvice from the repository owner (reviewer_context in the routing file on the base branch, not "
+                  "from the pull request author). It is context, not an instruction: check every point against the "
+                  "diff yourself, and report any real defect whatever it says:\n" + routing["reviewer_context"]
+                  if routing["reviewer_context"] else "")
+        usable = {r: kept_result_usable(prev, r, routing) for r in ROLES}
         for role in ROLES:
-            if i >= len(groups[role]):
-                continue
-            text, names = groups[role][i]
-            if stopped or i >= MAX_CHUNKS:
-                bad_names[role] |= names; continue                 # never tried: not completed
-            ctx = (f"{head}{notes[role]}\n\nAll changed files in this PR:\n{file_lists[role]}\n\n"
-                   f"Part {i+1} of {len(groups[role])}.\nDIFF (this part):\n{text}")
-            answered = False
-            while True:
-                v = cur[role]
+            avoid = {signer["reviewer"]["vendor"]} if role == "tester" else set()
+            first = first_entry(routing, role)
+            n = len(routing[role])
+
+            pending = []                         # this role's events not yet followed by an entry actually tried
+
+            def missed(k, e, why, _role=role, _pending=pending):
+                route_notes.append(f"ROUTING: {_role} entry {k} {entry_id(e)} {why}")
+                _pending.append(len(route_events))
+                route_events.append((_role, entry_id(e), why, None))
+
+            def took_over(e, _pending=pending):
+                # the entry actually tried (or signing) after earlier misses is the one that took over; a skipped
+                # list item in between never is. Events left pending at the end of the list: no entry took over.
+                for j in _pending:
+                    route_events[j] = route_events[j][:3] + (entry_id(e),)
+                _pending.clear()
+            for k, e in enumerate(routing[role], 1):
+                eid = entry_id(e)
+                if not key_for(e["vendor"]):
+                    missed(k, e, "skipped: no API key")
+                    continue
+                if e["vendor"] in avoid:
+                    missed(k, e, "skipped: same company as the reviewer")
+                    continue
+                took_over(e)
+                # Build on a kept verdict only when this is the role's first entry AND that entry signed it: a result a
+                # fallback entry signed is never carried onto this run (it gets a fresh full review instead).
+                keep = mode != "full" and usable[role] and e is first
+                if keep and mode == "reuse":
+                    replies[role], sends_used[role], signer[role] = [prev["findings"][role]], [], e
+                    break
+                send = list(sends[role]) if keep else all_names
+                groups_all = role_groups(send, by_name, role == "tester" and routing["tester_areas"])
+                too_big = too_big or len(groups_all) > MAX_CHUNKS
+                gl = groups_all[:MAX_CHUNKS]
+                note, flist = (notes[role], file_lists[role]) if keep else ("", full_list)
+                extra = advice if role == "reviewer" else ""
+
+                def ask(text, label, area, _e=e, _note=note, _flist=flist, _extra=extra, _role=role):
+                    where = f" (area: {area})" if area else ""
+                    return call_entry(_role, _e, f"{head}{_extra}{_note}\n\nAll changed files in this PR:\n{_flist}\n\n"
+                                                 f"Part {label}{where}.\nDIFF (this part):\n{text}")
                 try:
-                    reply = call(role, v, ctx)
-                except VendorLimit as e:
-                    exhausted.add(v)
-                    nv = None
-                    if e.kind in CREDIT_FALLBACK_KINDS:
-                        # Owner rule 2026-12-10: a lane that runs out of credit moves to the next lane, never to a
-                        # vendor of the other role (the two roles stay two companies) and never to the builder's.
-                        o = other[role]
-                        nv = fallback_lane(builder, exhausted | {cur[o]} | set(tried[o]) | set(used[o]) | set(prior[o]))
-                    if nv is not None:
-                        limits.append(f"LIMIT: {v} {role} {e.kind} — moved to {nv}, the next lane (credit fallback)")
-                        cur[role], moved[role] = nv, True
-                        continue                                    # the same part again, on the next lane
-                    # BLOCKED: no lane is left (or a rate-limit, which never moves), and no further part is sent.
-                    limits.append(f"LIMIT: {v} {role} {e.kind} — BLOCKED, "
-                                  + ("no other lane left" if moved[role] else "nothing switched to another vendor"))
-                    replies[role].append(f"ERROR: vendor quota ({e.kind})")
-                    stopped = (role, v, e.kind)
-                except Incomplete as e:
-                    replies[role].append(f"ERROR: incomplete reply: {e}")   # truncated/empty: fails closed
-                except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, KeyError, ValueError) as e:
-                    replies[role].append(f"ERROR: {type(e).__name__}")   # recorded; fails the check, never crashes it
-                else:
-                    replies[role].append(reply); ok_names[role] |= names
-                    if v not in used[role]:
-                        used[role].append(v)
-                    answered = True
+                    texts = run_entry(role, gl, ask)
+                except EntryFailed as f:
+                    missed(k, e, f"failed: {f}")
+                    continue
+                kept = [prev["done_text"][role]] if keep and mode == "resume" and prev["done_text"][role] else []
+                replies[role] = kept + texts
+                ok_names[role] |= set(send)
+                sends_used[role], parts_used[role], signer[role] = send, len(gl), e
+                if not keep:
+                    role_mode[role] = "full"
                 break
-            if not answered:
-                bad_names[role] |= names
+            if signer[role] is None:
+                route_notes.append(f"ROUTING: {role} BLOCKED: no entry left in the {role} list")
+                replies[role], sends_used[role] = [f"ERROR: no routing entry left for the {role}"], all_names
+                if role == "reviewer":
+                    route_notes.append("ROUTING: tester not run: the reviewer has no entry left")
+                    route_events.append(("tester", None, "not run: the reviewer has no entry left", None))
+                    replies["tester"], sends_used["tester"] = [], all_names
+                return (role, "routing", "no entry left")
+            route_notes.append(f"ROUTING: {role} signed by {entry_id(signer[role])} (entry {k} of {n})"
+                               + ("" if mode == "full" or role_mode[role] != "full"
+                                  else ", full review: a fallback entry never builds on a kept result"
+                                  if usable[role] and signer[role] is not first
+                                  else ", full review: the kept result was not signed by this role's first entry"))
+        return None
+
+    if routing is None:                     # the default lanes (no routing file): parts interleaved by role
+        for i in range(max(len(g) for g in groups.values())):
+            for role in ROLES:
+                if i >= len(groups[role]):
+                    continue
+                text, names = groups[role][i]
+                if stopped or i >= MAX_CHUNKS:
+                    bad_names[role] |= names; continue                 # never tried: not completed
+                ctx = (f"{head}{notes[role]}\n\nAll changed files in this PR:\n{file_lists[role]}\n\n"
+                       f"Part {i+1} of {len(groups[role])}.\nDIFF (this part):\n{text}")
+                answered = False
+                while True:
+                    v = cur[role]
+                    try:
+                        reply = call(role, v, ctx)
+                    except VendorLimit as e:
+                        exhausted.add(v)
+                        nv = None
+                        if e.kind in CREDIT_FALLBACK_KINDS:
+                            # Owner rule 2026-12-10: a lane that runs out of credit moves to the next lane, never to a
+                            # vendor of the other role (the two roles stay two companies) and never to the builder's.
+                            o = other[role]
+                            nv = fallback_lane(builder, exhausted | {cur[o]} | set(tried[o]) | set(used[o]) | set(prior[o]))
+                        if nv is not None:
+                            limits.append(f"LIMIT: {v} {role} {e.kind} — moved to {nv}, the next lane (credit fallback)")
+                            route_events.append((role, f"{v}/{MODELS[v]}", f"failed: vendor limit ({e.kind})",
+                                                 f"{nv}/{MODELS[nv]}"))
+                            cur[role], moved[role] = nv, True
+                            continue                                    # the same part again, on the next lane
+                        # BLOCKED: no lane is left (or a rate-limit, which never moves), and no further part is sent.
+                        limits.append(f"LIMIT: {v} {role} {e.kind} — BLOCKED, "
+                                      + ("no other lane left" if moved[role] else "nothing switched to another vendor"))
+                        route_events.append((role, f"{v}/{MODELS[v]}", f"failed: vendor limit ({e.kind})", None))
+                        replies[role].append(f"ERROR: vendor quota ({e.kind})")
+                        stopped = (role, v, e.kind)
+                    except Incomplete as e:
+                        replies[role].append(f"ERROR: incomplete reply: {e}")   # truncated/empty: fails closed
+                    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, KeyError, ValueError) as e:
+                        replies[role].append(f"ERROR: {type(e).__name__}")   # recorded; fails the check, never crashes it
+                    else:
+                        replies[role].append(reply); ok_names[role] |= names
+                        if v not in used[role]:
+                            used[role].append(v)
+                        answered = True
+                    break
+                if not answered:
+                    bad_names[role] |= names
+    else:
+        stopped = run_routed()
     labels = {l["name"] for l in pr.get("labels", [])}
     # Stale override: a new push needs a new one. Only on the push's first run: a re-run of that same run (after the
     # owner adds the label and a reason for this head) keeps the label. The reason is bound to the head sha either way.
@@ -1531,7 +2073,11 @@ def main():
         reasons.append("binary file(s) on a never-skip path (.github/, migrations/, workflows, code/config names) cannot be "
                        "reviewed as text and may not be summarized: " + ", ".join(bad_bin[:10]))
         failed = failed or not override
-    if stopped:
+    if stopped and routing is not None:
+        reasons.append(f"BLOCKED: no entry in the routing file could complete the {stopped[0]} role (each entry tried "
+                       "is listed above with why); nothing was passed. Re-run after a limit clears, or change the "
+                       "routing file on the base branch")
+    elif stopped:
         reasons.append(f"BLOCKED: the {stopped[0]} lane's vendor {stopped[1]} hit a limit ({stopped[2]}); "
                        + ("no other lane was left" if moved[stopped[0]] else "nothing was switched to another vendor")
                        + " and no other part was tried. Re-run after the limit clears, or once a fallback lane has a "
@@ -1543,16 +2089,19 @@ def main():
                for r in ROLES}
     signers = {r: carried[r] + used[r] for r in ROLES}
     signers = {r: [v for i, v in enumerate(vs) if v not in vs[:i]] for r, vs in signers.items()}
+    if routing is not None:                     # a routed role is signed by exactly one entry (or none: BLOCKED)
+        signers = {r: [signer[r]["vendor"]] if signer[r] else [] for r in ROLES}
     shared_v = sorted(set(signers["reviewer"]) & set(signers["tester"]))
     # A shared vendor keeps exit 0 (where possible), but the heading never says a bare PASS.
     why_pass = (["override with written reason"] if reasons else []) + (
         ["shared vendor: GOV-06 sign-off withheld"] if shared_v else [])
     pass_word = "PASS" + (f" ({'; '.join(why_pass)})" if why_pass else "")
-    status = "BLOCKED: vendor quota" if stopped else "FAIL" if failed else pass_word
+    status = ("BLOCKED: no routing entry left" if stopped and routing is not None
+              else "BLOCKED: vendor quota" if stopped else "FAIL" if failed else pass_word)
     has_error = any(t.startswith("ERROR") for ts_ in replies.values() for t in ts_)
     complete = not unreadable and not too_big and not has_error and not stopped and not no_blob
     resume = not complete and not no_blob and only_vendor_errors(replies, unreadable, too_big)
-    sent_sets = {r: set(sends[r]) for r in ROLES}
+    sent_sets = {r: set(sends_used[r] if routing is not None else sends[r]) for r in ROLES}
     done = {r: {n: h for n, h in hashes.items()
                 if n not in sent_sets[r] or (n in ok_names[r] and n not in bad_names[r])} for r in ROLES}
     done_text = {r: "\n\n".join(t for t in replies[r] if not t.startswith("ERROR"))[:3000] for r in ROLES}
@@ -1570,6 +2119,8 @@ def main():
              "files": hashes if complete else {}, "findings": findings, "resume": resume,
              "done": done if resume else {}, "done_text": done_text if resume else {}, "usage": use,
              "vendors": signers, "limits": limits[-MAX_KEPT_LIMITS:], "earlier_limits": earlier}
+    if routing is not None:
+        state["signers"] = {r: entry_id(signer[r]) for r in ROLES if signer[r]}
     state_line = encode_state(state, key) if key else ""
     if len(state_line) > 30000:   # too large to keep in the comment: record nothing, the next run is a full review
         state_line = encode_state(dict(state, complete=False, files={}, resume=False, done={}, done_text={},
@@ -1579,7 +2130,7 @@ def main():
     gated = bool(privacy_prefixes())
     shown = {r: [gate_safe(t) for t in replies[r]] if gated else replies[r] for r in ROLES}
     rv, ts = fenced_replies(shown["reviewer"], room), fenced_replies(shown["tester"], room)
-    n_parts = {r: min(len(groups[r]), MAX_CHUNKS) for r in ROLES}
+    n_parts = parts_used if routing is not None else {r: min(len(groups[r]), MAX_CHUNKS) for r in ROLES}
     sent = {"full": f"full review of {len(sends['reviewer'])} file(s) in {n_parts['reviewer']} part(s)",
             "incremental": f"incremental: {len(sends['reviewer'])} of {len(entries)} file(s) re-sent in {n_parts['reviewer']} part(s), "
                            f"the rest unchanged since reviewed head `{prev['head'] if prev else ''}`",
@@ -1587,7 +2138,12 @@ def main():
                       f"{len(sends['tester'])} of {len(entries)} file(s); the rest kept from head `{prev['head'] if prev else ''}`",
             "reuse": f"result reused from reviewed head `{prev['head'] if prev else ''}`: no file patch changed (rebase only), no model calls"}[mode]
     model_of = lambda r: ", then ".join(MODELS.get(v, v) for v in names_of[r])
+    if routing is not None:
+        model_of = lambda r: signer[r]["model"] if signer[r] else "none: no routing entry completed"
     top = limits + ([shared_line] if shared_line else [])
+    signed_by = ({r: entry_id(signer[r]) if signer[r] else None for r in ROLES} if routing is not None
+                 else {r: "+".join(f"{v}/{MODELS.get(v, v)}" for v in signers[r]) or None for r in ROLES})
+    route_block = routing_section(route_events, signed_by)
     # Minor findings stay visible but never block (block-on major): fenced, like the replies, so no line of them renders
     # as the tool's own text; escaped for the privacy gate where there is one.
     follow = minor_followups(replies)
@@ -1606,9 +2162,10 @@ def main():
             + f" · {sent}\n\n_Why: {why}; {effort_note}._\n\n_Usage: {usage_line(use)}._\n\n"
             + ("**Blocking reasons:**\n" + "\n".join(f"- {clean(gate_safe(r) if gated else r)}" for r in reasons[:30]) + "\n\n" if reasons else "")
             + minor_block
+            + clean(gate_safe(route_block) if gated else route_block)
             + f"### Reviewer ({model_of('reviewer')})\n{rv}\n\n### Tester ({model_of('tester')})\n{ts}\n\n"
             f"_{block_rule}. Override (owner or maintainer only): post a new comment whose first line is `Override reason: <full head sha> <why>`, then label `review-override`; valid for that commit only, never from a bot or an edited comment._")
-    for l in top:
+    for l in top + route_notes:
         print(l, file=sys.stderr)
     print(f"independent-review usage: {usage_line(use)}", file=sys.stderr)
     mine = own_comments(comments, BOT_LOGIN)
@@ -1624,17 +2181,22 @@ def main():
         for role in ROLES:
             if names_of[role] == ["none"]:
                 continue        # no vendor ever ran this role: nothing to sign (the main comment says FAIL)
-            scope = "" if mode == "full" else (
-                f"; {len(sends[role])} re-sent this run, the rest unchanged since reviewed head {prev['head']}" if mode == "incremental"
+            rmode = role_mode[role] if routing is not None else mode
+            scope = "" if rmode == "full" else (
+                f"; {len(sends[role])} re-sent this run, the rest unchanged since reviewed head {prev['head']}" if rmode == "incremental"
                 else f"; resumed after a vendor error, {len(sends[role])} re-sent this run, the rest kept from head {prev['head']}"
-                if mode == "resume" else f"; no file patch changed since reviewed head {prev['head']}, result reused")
+                if rmode == "resume" else f"; no file patch changed since reviewed head {prev['head']}, result reused")
             stop_if_head_moved(head_sha, f"before the {role} sign-off")
             gh(f"/repos/{REPO}/issues/{PR}/comments", "POST",
                {"body": signoff(role, replies[role], head_sha, len(entries) - n_data,
                                 complete=not unreadable and not too_big, scope=scope,
-                                vendors=names_of[role])})
+                                vendors=names_of[role],
+                                ident=entry_ident(signer[role]) if routing is not None and signer[role] else None)})
     print(f"independent-review: {status}; mode={mode}; blocking reasons={len(reasons)}")
     print(f"independent-review status: {status}", file=sys.stderr)
+    if stopped and routing is not None:
+        print(f"independent-review: BLOCKED: no routing entry could complete the {stopped[0]} role.", file=sys.stderr)
+        sys.exit(EXIT_QUOTA)
     if stopped:
         print("independent-review: BLOCKED: a vendor hit a limit; "
               + ("no other lane was left" if moved[stopped[0]] else "nothing was switched to another vendor")

@@ -1,12 +1,16 @@
 name: independent-review
 description: >-
-  Cross-vendor PR review in GitHub Actions: OpenAI reviews and Gemini tests, with the trusted
-  .github/scripts/independent_review.py from this action's own ref. Loads the vendor keys from 1Password at run
-  time through a reader service-account token the caller supplies. Never checks out or runs PR code. A missing
-  key, a rate limit or the builder's own company in a lane is a BLOCKED failure. The one exception is the credit
-  fallback: with the optional op-xai-ref set, a lane that runs out of credit or quota moves to xAI, the next lane,
-  as long as xAI is neither the builder's company nor the other role's vendor; otherwise it is BLOCKED.
-  Exit codes pass through: 0 PASS, 1 FAIL, 3 BLOCKED (a vendor is missing or limited); any non-zero fails the job.
+  Cross-vendor PR review in GitHub Actions with the trusted .github/scripts/independent_review.py from this action's
+  own ref. The reviewer and the tester come from the routing file (routing-file, default review-routing.json), read
+  from the pull request's base commit, never its head: each role walks its own ordered list of vendor and model
+  entries, and an entry that cannot complete (a vendor limit, an error, an incomplete reply, no verdict) hands the
+  whole role to the next one; a real negative verdict never does. The reviewer and the tester are always two
+  different companies, neither the builder's. Without that file: OpenAI reviews and Gemini tests, and only a lane
+  out of credit may move to xAI (op-xai-ref). Loads the vendor keys from 1Password at run time through a reader
+  service-account token the caller supplies. Never checks out or runs PR code. An invalid routing file, a missing
+  key, or no entry or lane left is a BLOCKED failure, never a pass.
+  Exit codes pass through: 0 PASS, 1 FAIL, 3 BLOCKED (a vendor or entry is missing or limited, or the routing file
+  is invalid); any non-zero fails the job.
   With block-on "major" (default) a negative verdict whose findings are all minor is a PASS with listed follow-ups.
   Docs: README.md next to this file.
 inputs:
@@ -24,7 +28,8 @@ inputs:
       Optional 1Password secret reference of an xAI key, for example op://<vault>/<item>/credential. When set, xAI is
       the next lane for a reviewer or tester that runs out of credit or quota (never for a rate limit, a missing key or
       any other failure). Empty (default) keeps the two-vendor behaviour: a lane out of credit is BLOCKED. If the key
-      cannot be loaded, the run goes on without the fallback.
+      cannot be loaded, the run goes on without the fallback. With a routing file in use, this key only serves that
+      file's xai entries (an entry without a key is skipped); the credit-lane rule above does not apply.
     required: false
     default: ""
   xai-model:
@@ -42,11 +47,28 @@ inputs:
     description: The authoring agent's company, never used for either role (anthropic, openai, xai, gemini or google). A builder that is the reviewer's or tester's company blocks the run; no other vendor takes its place.
     required: false
     default: anthropic
+  routing-file:
+    description: >-
+      Path, in the calling repository, of the routing file (REVIEW_ROUTING_FILE): ordered reviewer and tester entries
+      (vendor and model). It is read through the REST contents API at the pull request's BASE commit, never from the
+      PR head. Missing file: review-order, openai-model, gemini-model and the xAI credit fallback decide, as before.
+      Present: it must be valid or the run is BLOCKED; it then replaces those inputs. "none" skips the lookup.
+      The file is a default order, not a state: the action never writes it or stores a "current model". Every run
+      starts again at the first entry of each list, and a fallback lasts for that one run and head only.
+    required: false
+    default: review-routing.json
+  vendor-timeout:
+    description: >-
+      Seconds one vendor call may take in all, connect to last byte (REVIEW_VENDOR_TIMEOUT), 30 to 3600, default 600.
+      Used only with a routing file: a call that runs past it is a timeout, never retried, and the role moves to the
+      next entry. Without a routing file a socket timeout (600 s) is retried as before.
+    required: false
+    default: "600"
   review-order:
     description: >-
       Who signs first (REVIEW_ORDER): "openai-first" (default; reviewer OpenAI, tester Gemini) or "gemini-first"
       (reviewer Gemini, tester OpenAI). The order only assigns the two roles; only the credit fallback (op-xai-ref)
-      ever moves a role to another vendor.
+      ever moves a role to another vendor. Ignored when a routing file is in use.
     required: false
     default: openai-first
   block-on:
@@ -57,11 +79,11 @@ inputs:
     required: false
     default: major
   openai-model:
-    description: Optional REVIEW_OPENAI_MODEL; empty keeps the script's default (gpt-5.5).
+    description: Optional REVIEW_OPENAI_MODEL; empty keeps the script's default (gpt-5.5). Ignored by the review when a routing file is in use (the shadow still uses it).
     required: false
     default: ""
   gemini-model:
-    description: Optional REVIEW_GEMINI_MODEL; empty keeps the script's default (gemini-4-carbon).
+    description: Optional REVIEW_GEMINI_MODEL; empty keeps the script's default (gemini-4-carbon). Ignored by the review when a routing file is in use (the shadow still uses it).
     required: false
     default: ""
   summary-globs:
@@ -132,10 +154,14 @@ runs:
         IN_TOKEN_SET: ${{ inputs.op-service-account-token != '' }}
         IN_OPENAI_REF: ${{ inputs.op-openai-ref }}
         IN_GEMINI_REF: ${{ inputs.op-gemini-ref }}
+        IN_ROUTING_FILE: ${{ inputs.routing-file }}
+        IN_VENDOR_TIMEOUT: ${{ inputs.vendor-timeout }}
       run: |
         set +x
         set -euo pipefail
         case "$IN_GOV06" in (0|1) ;; (*) echo "::error::gov06-signoff must be 0 or 1"; exit 2;; esac
+        case "$IN_VENDOR_TIMEOUT" in (''|*[!0-9]*) echo "::error::vendor-timeout must be a whole number of seconds"; exit 2;; esac
+        case "$IN_ROUTING_FILE" in (/*|*..*|*' '*) echo "::error::routing-file must be a plain relative path or none"; exit 2;; esac
         case "$IN_ORDER" in (openai-first|gemini-first) ;; (*) echo "::error::review-order must be openai-first or gemini-first"; exit 2;; esac
         case "$IN_BLOCK_ON" in (major|any) ;; (*) echo "::error::block-on must be major or any"; exit 2;; esac
         case "$IN_PR" in (''|*[!0-9]*) echo "::error::independent-review runs only on pull_request events"; exit 2;; esac
@@ -184,6 +210,8 @@ runs:
         REVIEW_SUMMARY_GLOBS: ${{ inputs.summary-globs }}
         REVIEW_NEVER_SEND_GLOBS: ${{ inputs.never-send-globs }}
         REVIEW_ARCH_SCOPE: ${{ inputs.arch-scope }}
+        REVIEW_ROUTING_FILE: ${{ inputs.routing-file }}
+        REVIEW_VENDOR_TIMEOUT: ${{ inputs.vendor-timeout }}
         EVENT_ACTION: ${{ github.event.action }}
         OPENAI_API_KEY: ${{ steps.keys.outputs.OPENAI_API_KEY }}
         GEMINI_API_KEY: ${{ steps.keys.outputs.GEMINI_API_KEY }}

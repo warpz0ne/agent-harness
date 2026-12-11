@@ -11,6 +11,13 @@ _p = pathlib.Path(__file__).resolve().parents[1] / ".github/scripts/independent_
 _spec = importlib.util.spec_from_file_location("independent_review", _p)
 ir = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(ir)
 
+
+@pytest.fixture(autouse=True)
+def _not_routed(monkeypatch):
+    """main() sets ir.ROUTED for its run; start every test from the default (no routing file) so a routed main() in an
+    earlier test never changes how a later direct post() call behaves."""
+    monkeypatch.setattr(ir, "ROUTED", False)
+
 OK_R = "VERDICT: APPROVE\nminor | a.py:1 | nit | fix"
 OK_T = "VERDICT: PASS"
 
@@ -30,6 +37,13 @@ def summary_globs(monkeypatch):
 @pytest.fixture
 def privacy_dirs(monkeypatch):
     monkeypatch.setitem(ir.PRIVACY_REVIEW_ONLY, "*", EX_NEVER_SEND)
+
+
+def _routing_404(path):
+    """The fakes' answer for the routing file on the base branch when a test has none: HTTP 404, the default."""
+    if "/contents/review-routing.json?" in path:
+        import io, urllib.error
+        raise urllib.error.HTTPError("https://api.github.test" + path, 404, "Not Found", {}, io.BytesIO(b"{}"))
 
 
 def _load_env(monkeypatch, **env):
@@ -299,6 +313,7 @@ def _run_main(monkeypatch, *, action, labels, body, replies, assoc="OWNER", comm
           "head": {"sha": head}, "base": {"sha": "b" * 40}}
     files = [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "+x"}]
     def fake_gh(path, method="GET", body=None):
+        _routing_404(path)
         calls.append((method, path))
         if path.endswith(f"/pulls/7"): return pr
         if "/pulls/7/files" in path: return files
@@ -381,6 +396,7 @@ def test_main_updates_existing_bot_comment_and_reports_vendor_failure(monkeypatc
     pr = {"title": "t", "body": "", "author_association": "OWNER", "labels": [], "head": {"sha": head}, "base": {"sha": "b" * 40}}
     existing = [{"id": 99, "body": ir.MARK + " old", "user": {"login": "github-actions[bot]"}}]
     def fake_gh(path, method="GET", body=None):
+        _routing_404(path)
         calls.append((method, path, body))
         if path.endswith("/pulls/7"): return pr
         if "/pulls/7/files" in path: return [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "+x"}]
@@ -468,6 +484,7 @@ def test_main_records_dropped_connection_as_error(monkeypatch):
     head = "abcdef1" + "0" * 33
     posted = []
     def fake_gh(path, method="GET", body=None):
+        _routing_404(path)
         if path.endswith("/pulls/7"): return {"title": "t", "body": "", "author_association": "OWNER", "labels": [], "head": {"sha": head}, "base": {"sha": "b" * 40}}
         if "/pulls/7/files" in path: return [{"filename": "a.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "+x"}]
         if "/issues/7/comments" in path and method == "GET": return []
@@ -537,13 +554,25 @@ BOT = "github-actions[bot]"
 
 def _drive(monkeypatch, files, *, comments=(), replies=("VERDICT: APPROVE", "VERDICT: PASS"), head=HEAD1,
            body="", env=None, repo="o/r", fetch=None, calls=None, real_vendors=False,
-           vcalls=None, table=None, oai_key="k1", gem_key="k2", xai_key=""):
+           vcalls=None, table=None, oai_key="k1", gem_key="k2", xai_key="", routing=None, reads=None, mcalls=None,
+           writes=None):
     """Run main() with fake GitHub + vendors. Returns (exit code, posted/patched bodies, model contexts).
-    table: {vendor: {role: reply}} answers by the vendor called and the role asked (overrides replies)."""
+    table: {vendor: {role: reply}} answers by the vendor called and the role asked (overrides replies).
+    routing: the routing file on the base branch (bytes, str, or a dict sent as JSON; an Exception is raised);
+    None answers 404. reads: collects every contents path read. mcalls: collects (vendor, model, max_out, role,
+    brief) of each model call. writes: collects (method, path) of every GitHub call that is not a GET."""
     pr = {"title": "t", "body": body, "author_association": "OWNER", "labels": [],
           "head": {"sha": head}, "base": {"sha": "b" * 40}}
     out, ctxs = [], []
     def fake_gh(path, method="GET", body=None):
+        if reads is not None and "/contents/" in path: reads.append(path)
+        if writes is not None and method != "GET": writes.append((method, path))
+        if "/contents/review-routing.json?" in path and routing is not None:
+            if isinstance(routing, Exception): raise routing
+            if isinstance(routing, dict) and "__meta__" in routing: return routing["__meta__"]
+            raw = routing if isinstance(routing, bytes) else (routing if isinstance(routing, str) else json.dumps(routing)).encode()
+            return {"type": "file", "encoding": "base64", "size": len(raw), "content": ir.base64.b64encode(raw).decode()}
+        _routing_404(path)
         if path.endswith("/pulls/7"): return pr
         if "/pulls/7/files" in path: return list(files)
         if "/issues/7/comments" in path and method == "GET": return list(comments)
@@ -551,10 +580,11 @@ def _drive(monkeypatch, files, *, comments=(), replies=("VERDICT: APPROVE", "VER
         if method in ("POST", "PATCH"): out.append(body["body"])
         return {}
     def model(role, reply, vendor):
-        def call(s, d):
+        def call(s, d, model=None, max_out=None):
             ctxs.append(d)
             if calls is not None: calls.append((role, d))
             asked = "reviewer" if s == ir.ROLE["reviewer"] else "tester"
+            if mcalls is not None: mcalls.append((vendor, model, max_out, asked, s))
             if vcalls is not None: vcalls.append((vendor, asked, d))
             r = reply if table is None else table.get(vendor, {}).get(asked, "ERROR-NO-FIXTURE")
             if isinstance(r, Exception): raise r
@@ -1391,7 +1421,9 @@ def test_the_fallback_lane_is_never_the_other_roles_vendor(monkeypatch):
     assert ("xai", "tester") not in [(v, r) for v, r, _ in vc]
     assert _limit_lines(out[0]) == ["LIMIT: openai reviewer credit — moved to xai, the next lane (credit fallback)",
                                     "LIMIT: gemini tester credit — BLOCKED, nothing switched to another vendor"]
-    # A kept tester verdict by xAI (an earlier run's fallback) also keeps the reviewer off xAI.
+    # A kept tester verdict by xAI (an earlier run's fallback) is never carried onto a new run (owner rule
+    # 2026-12-11: a fallback is per run, never remembered): the tester starts again on Gemini, in full, so the reviewer
+    # may take the xAI lane, and the two roles still stay two different companies.
     monkeypatch.setattr(ir, "XAI", "k3")
     prev = _state_comment(monkeypatch, [CODE, TEST], verdict="FAIL", complete=False,
                           tamper=lambda st: st.update(resume=True, vendors={"reviewer": ["openai"], "tester": ["xai"]},
@@ -1401,7 +1433,11 @@ def test_the_fallback_lane_is_never_the_other_roles_vendor(monkeypatch):
     code, out, _ = _drive(monkeypatch, [CODE, TEST], comments=[prev], head=HEAD2, vcalls=vc, xai_key="k3",
                           table={"openai": {"reviewer": ir.VendorLimit("openai", "credit")}, "gemini": OK,
                                  "xai": {"reviewer": "VERDICT: APPROVE", "tester": "VERDICT: PASS"}})
-    assert code == 3 and ("xai", "reviewer") not in [(v, r) for v, r, _ in vc]
+    calls = [(v, r) for v, r, _ in vc]
+    assert code == 0 and ("xai", "tester") not in calls and ("gemini", "tester") in calls
+    assert ("xai", "reviewer") in calls and "SHARED VENDOR" not in out[0]
+    assert "previous review was signed by a fallback lane" in out[0] and "RESUMED REVIEW" not in "".join(
+        d for _, _, d in vc)
 
 
 def test_a_fallback_lane_that_also_runs_out_blocks_with_no_lane_left(monkeypatch, capsys):
@@ -2138,6 +2174,7 @@ def test_quota_mid_run_is_blocked_exit_3_with_no_signoff(monkeypatch):
     posted = []
 
     def gh(path, method="GET", body=None):
+        _routing_404(path)
         if method != "GET":
             posted.append((method, path, body)); return {}
         if path.endswith("/files?per_page=100&page=1"):
@@ -2168,6 +2205,7 @@ def test_main_posts_positive_signoffs_and_lists_minors(monkeypatch):
     posted = []
 
     def gh(path, method="GET", body=None):
+        _routing_404(path)
         if method != "GET":
             posted.append(body); return {}
         if path.endswith("/files?per_page=100&page=1"):
@@ -2288,3 +2326,840 @@ def test_arch_check_adds_no_model_call(monkeypatch, tmp_path):
         "status": "completed", "output": [{"type": "message", "content": [{"text": "VERDICT: APPROVE"}]}]})
     monkeypatch.setattr(ir, "OAI", "k1")
     assert ir.openai(ir.ROLE["reviewer"], "DATA") == "VERDICT: APPROVE" and len(seen) == 1
+
+
+# ---- Routing file (review-routing.json on the base branch): ordered reviewer and tester entries ---------------------
+def _rt(reviewer=None, tester=None, **extra):
+    """A routing file as a dict (sent as JSON by _drive)."""
+    d = {"version": 1,
+         "reviewer": reviewer or [{"vendor": "openai", "model": "gpt-5.5"}, {"vendor": "openai", "model": "gpt-6.2-sol"},
+                                  {"vendor": "google", "model": "gemini-4-carbon"}],
+         "tester": tester or [{"vendor": "google", "model": "gemini-4-carbon", "max_output_tokens": 16384},
+                              {"vendor": "xai", "model": "grok-4.7"}]}
+    d.update(extra)
+    return d
+
+
+def _models(monkeypatch, answers, log):
+    """Model-aware fake vendors. answers: {(vendor, model, role): reply | Exception | callable(ctx) -> reply}; a missing
+    key answers a plain positive verdict. log collects (vendor, model, role, brief, ctx) per call."""
+    def fake(vendor):
+        def call(s, d, model=None, max_out=None):
+            role = "reviewer" if s == ir.ROLE["reviewer"] else "tester"
+            log.append((vendor, model, role, s, d, max_out))
+            r = answers.get((vendor, model, role), ir.VERDICTS[role][0])
+            if isinstance(r, Exception): raise r
+            return r(d) if callable(r) else r
+        return call
+    for v in ("openai", "gemini", "xai"):
+        monkeypatch.setattr(ir, v, fake(v))
+
+
+_LAST_ERR = []          # the job log (stderr) of the latest _run_routed call
+
+
+class _Tee:
+    """Forwards to the current stderr (so capsys still sees it) and keeps a copy."""
+
+    def __init__(self, inner):
+        self.inner, self.text = inner, []
+
+    def write(self, s):
+        self.text.append(s)
+        return self.inner.write(s)
+
+    def flush(self):
+        self.inner.flush()
+
+
+def _run_routed(monkeypatch, files, routing, answers=None, **kw):
+    log = []
+    _models(monkeypatch, answers or {}, log)
+    kw.setdefault("xai_key", "k3")
+    tee = _Tee(ir.sys.stderr)
+    monkeypatch.setattr(ir.sys, "stderr", tee)
+    try:
+        code, out, _ = _drive(monkeypatch, files, routing=routing, real_vendors=True, **kw)
+    finally:
+        monkeypatch.setattr(ir.sys, "stderr", tee.inner)
+    _LAST_ERR[:] = ["".join(tee.text)]
+    return code, out, log
+
+
+def _state_of(body):
+    """The posted state record, read without the tool-config check (a routed run's cfg includes the routing)."""
+    line = body.split("\n")[1]
+    raw, mac = line[len(ir.STATE_TAG):-4].split(" ")
+    assert ir.hmac.compare_digest(mac, ir.hmac.new(ir.state_key(), raw.encode(), ir.hashlib.sha256).hexdigest())
+    return json.loads(ir.base64.b64decode(raw).decode())
+
+
+def _who(log):
+    return [(v, m, r) for v, m, r, *_ in log]
+
+
+def _route_lines(body):
+    """The per-entry ROUTING log lines of the latest routed run. They go to the job log (stderr); the comment carries
+    only the short Routing block (_routing_block). `body` is checked to hold no such line."""
+    assert "ROUTING:" not in body
+    return [l for l in _LAST_ERR[0].split("\n") if l.startswith("ROUTING:")]
+
+
+def _routing_block(body):
+    """The lines of the comment's '### Routing' block (event lines, then the footer)."""
+    part = body.split("### Routing\n", 1)[1].split("\n### ", 1)[0]
+    return [l for l in part.split("\n") if l]
+
+
+def test_routing_file_parses_and_normalises():
+    r = ir.parse_routing(json.dumps(_rt(tester_areas=True, tester_terse=True, reviewer_context="X was checked")).encode(),
+                         "anthropic")
+    assert [ir.entry_id(e) for e in r["reviewer"]] == ["openai/gpt-5.5", "openai/gpt-6.2-sol", "gemini/gemini-4-carbon"]
+    assert r["tester"][0] == {"vendor": "gemini", "model": "gemini-4-carbon", "max_out": 16384}
+    assert r["tester"][1]["max_out"] is None and r["tester_areas"] is True and r["tester_terse"] is True
+    assert r["reviewer_context"] == "X was checked"
+    assert ir.entry_ident(r["tester"][0]) == "google-gemini-4-carbon" and ir.entry_ident(r["tester"][1]) == "xai-grok-4.7"
+    plain = ir.parse_routing(json.dumps(_rt()).encode(), "anthropic")
+    assert plain["tester_areas"] is False and plain["tester_terse"] is False and plain["reviewer_context"] == ""
+
+
+@pytest.mark.parametrize("bad, why", [
+    (b"{not json", "not valid"),
+    (b"[]", "JSON object"),
+    (json.dumps(_rt(version=2)).encode(), "version must be 1"),
+    (json.dumps(_rt(version=True)).encode(), "version must be 1"),
+    (json.dumps(_rt(extra=1)).encode(), "unknown key"),
+    (json.dumps(_rt(reviewer=[{"vendor": "openai", "model": "gpt-5.5", "effort": "high"}])).encode(), "unknown key"),
+    (json.dumps(_rt(reviewer=[{"vendor": "anthropic", "model": "c"}])).encode(), "vendor must be one of"),
+    (json.dumps(_rt(reviewer=[{"vendor": "openai", "model": "../x"}])).encode(), "plain model name"),
+    (json.dumps(_rt(reviewer=[{"vendor": "openai"}])).encode(), "plain model name"),
+    (json.dumps(_rt(tester=[{"vendor": "xai", "model": "g", "max_output_tokens": 10}])).encode(), "max_output_tokens"),
+    (json.dumps(_rt(tester=[{"vendor": "gemini", "model": "g", "max_output_tokens": 70000}])).encode(), "max_output_tokens"),
+    (json.dumps(_rt(tester=[{"vendor": "xai", "model": "g", "max_output_tokens": True}])).encode(), "max_output_tokens"),
+    (json.dumps(dict(_rt(), reviewer=[])).encode(), "list of 1 to"),
+    (json.dumps(dict(_rt(), tester="xai")).encode(), "list of 1 to"),
+    (json.dumps({k: v for k, v in _rt().items() if k != "tester"}).encode(), "list of 1 to"),
+    (json.dumps(_rt(reviewer=[{"vendor": "openai", "model": "a"}] * 2)).encode(), "repeats"),
+    (json.dumps(_rt(tester_areas="yes")).encode(), "true or false"),
+    (json.dumps(_rt(reviewer_context=7)).encode(), "reviewer_context"),
+    (json.dumps(_rt(reviewer_context="x" * 1501)).encode(), "reviewer_context"),
+    (json.dumps(_rt(reviewer_context="hidden" + chr(0x200B) + "note")).encode(), "invisible"),
+    (json.dumps(_rt(reviewer=[{"vendor": "openai", "model": "a"}], tester=[{"vendor": "openai", "model": "b"}])).encode(),
+     "two different companies"),
+    (b'{"version": 1, "version": 1}', "duplicate key"),
+    (b" " * 8193, "larger than"),
+])
+def test_bad_routing_files_are_refused(bad, why):
+    with pytest.raises(ir.RoutingError) as e:
+        ir.parse_routing(bad, "anthropic")
+    assert why in str(e.value)
+
+
+def test_routing_file_may_never_name_the_builders_company():
+    for builder, vendor in (("openai", "openai"), ("gemini", "google"), ("gemini", "gemini"), ("xai", "xai")):
+        lists = _rt(reviewer=[{"vendor": "openai", "model": "a"}, {"vendor": "google", "model": "g"}],
+                    tester=[{"vendor": "xai", "model": "x"}, {"vendor": "google", "model": "g"}])
+        with pytest.raises(ir.RoutingError, match="builder's own company"):
+            ir.parse_routing(json.dumps(lists).encode(), builder)
+
+
+def test_routing_file_is_read_at_the_base_sha_never_the_head(monkeypatch):
+    monkeypatch.setattr(ir, "REPO", "o/r")
+    seen = []
+    raw = json.dumps(_rt()).encode()
+    def fetch(path):
+        seen.append(path)
+        return {"type": "file", "encoding": "base64", "size": len(raw), "content": ir.base64.b64encode(raw).decode()}
+    assert ir.load_routing("b" * 40, "anthropic", fetch=fetch)["reviewer"][0]["model"] == "gpt-5.5"
+    assert seen == [f"/repos/o/r/contents/review-routing.json?ref={'b' * 40}"]
+    # through main(): the only routing read names the base sha, never the head
+    reads = []
+    code, out, log = _run_routed(monkeypatch, [CODE, TEST], _rt(), reads=reads)
+    assert code == 0
+    routing_reads = [p for p in reads if "review-routing.json" in p]
+    assert routing_reads == [f"/repos/o/r/contents/review-routing.json?ref={'b' * 40}"] and HEAD1 not in routing_reads[0]
+    # a short or missing base sha, or a bad path, never reads anything
+    for sha in ("", None, "b" * 7):
+        with pytest.raises(ir.RoutingError):
+            ir.load_routing(sha, "anthropic", fetch=lambda p: pytest.fail("no read"))
+    for path in ("../x.json", "/abs.json", "a//b", "a/../b", "x y"):
+        with pytest.raises(ir.RoutingError):
+            ir.load_routing("b" * 40, "anthropic", fetch=lambda p: pytest.fail("no read"), path=path)
+    assert ir.load_routing("b" * 40, "anthropic", fetch=lambda p: pytest.fail("no read"), path="none") is None
+
+
+def test_routing_file_read_failures_other_than_404_fail_closed(monkeypatch):
+    monkeypatch.setattr(ir, "REPO", "o/r")
+    def raiser(exc):
+        def f(path): raise exc
+        return f
+    assert ir.load_routing("b" * 40, "anthropic", fetch=raiser(_http_error(404, "{}"))) is None
+    for exc in (_http_error(403, "{}"), _http_error(500, ""), _ue.URLError("down"), TimeoutError()):
+        with pytest.raises(ir.RoutingError, match="could not be read"):
+            ir.load_routing("b" * 40, "anthropic", fetch=raiser(exc))
+    for meta in ([{"name": "x"}], {"type": "dir"}, {"type": "file", "encoding": "none", "size": 1, "content": ""},
+                 {"type": "file", "encoding": "base64", "size": 99999, "content": ""}):
+        with pytest.raises(ir.RoutingError):
+            ir.load_routing("b" * 40, "anthropic", fetch=lambda p, m=meta: m)
+
+
+def test_missing_routing_file_keeps_todays_behaviour(monkeypatch):
+    vc, reads = [], []
+    code, out, _ = _drive(monkeypatch, [CODE, TEST], vcalls=vc, reads=reads, env={"GOV06_SIGNOFF": "1"})
+    assert code == 0 and [(v, r) for v, r, _ in vc] == [("openai", "reviewer"), ("gemini", "tester")]
+    assert any("review-routing.json" in p for p in reads)                       # it was looked for, at the base sha
+    assert "ROUTING:" not in out[0] and "signers" not in _read_posted_state(out[0])
+    assert f"Reviewed-by-agent: {ir.VENDOR_IDS['openai']} @ {HEAD1}" in out[1]
+    assert f"Tested-by-agent: {ir.VENDOR_IDS['gemini']} @ {HEAD1}" in out[2]
+
+
+@pytest.mark.parametrize("routing", [b"{oops", _rt(version=3), _rt(reviewer=[{"vendor": "mystery", "model": "m"}]),
+                                     _http_error(403, "{}"), {"__meta__": {"type": "dir"}}])
+def test_a_bad_routing_file_blocks_before_any_model_call(monkeypatch, capsys, routing):
+    code, out, log = _run_routed(monkeypatch, [CODE], routing, env={"GOV06_SIGNOFF": "1"})
+    err = capsys.readouterr().err
+    assert code == ir.EXIT_QUOTA == 3 and log == [] and out == []
+    assert "BLOCKED: the routing file review-routing.json on the base branch is not usable" in err
+    assert "nothing falls back to the default lanes" in err
+
+
+def test_a_routing_file_naming_the_builder_blocks(monkeypatch, capsys):
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(), env={"REVIEW_BUILDER_VENDOR": "xai"})
+    assert code == 3 and log == [] and out == []
+    assert "tester entry 2 names xai, the builder's own company" in capsys.readouterr().err
+
+
+def test_routed_run_signs_with_the_models_that_did_the_work(monkeypatch):
+    code, out, log = _run_routed(monkeypatch, [CODE, TEST], _rt(), env={"GOV06_SIGNOFF": "1"})
+    assert code == 0
+    assert _who(log) == [("openai", "gpt-5.5", "reviewer"), ("gemini", "gemini-4-carbon", "tester")]
+    assert log[1][5] == 16384 and log[0][5] is None                                 # per-entry max_output_tokens
+    assert out[1] == f"Reviewed-by-agent: openai-gpt-5.5 @ {HEAD1}\nReview-verdict: APPROVE"
+    assert out[2].startswith(f"Tested-by-agent: google-gemini-4-carbon @ {HEAD1}\nTest-verdict: PASS")
+    assert "### Reviewer (gpt-5.5)" in out[0] and "### Tester (gemini-4-carbon)" in out[0]
+    assert _route_lines(out[0]) == ["ROUTING: reviewer signed by openai/gpt-5.5 (entry 1 of 3)",
+                                    "ROUTING: tester signed by gemini/gemini-4-carbon (entry 1 of 2)"]
+    st = _state_of(out[0])
+    assert st["signers"] == {"reviewer": "openai/gpt-5.5", "tester": "gemini/gemini-4-carbon"}
+    assert st["vendors"] == {"reviewer": ["openai"], "tester": ["gemini"]}
+    assert "reviewer gpt-5.5:" in out[0] and "tester gemini-4-carbon:" in out[0]       # usage names the model
+
+
+FAILURES = [
+    ("quota", ir.VendorLimit("openai", "quota"), "vendor limit (quota)"),
+    ("credit", ir.VendorLimit("openai", "credit"), "vendor limit (credit)"),
+    ("rate-limit", ir.VendorLimit("openai", "rate-limit"), "vendor limit (rate-limit)"),
+    ("http", _http_error(500, ""), "error (HTTPError)"),
+    ("crash", _ue.URLError("down"), "error (URLError)"),
+    ("incomplete", ir.Incomplete("openai status incomplete (max_output_tokens)"),
+     "incomplete reply (openai status incomplete (max_output_tokens))"),
+    ("no verdict", "Looks fine to me.", "missing or malformed verdict"),
+    ("wrong verdict word", "VERDICT: PASS", "missing or malformed verdict"),
+]
+
+
+@pytest.mark.parametrize("kind, failure, why", FAILURES, ids=[f[0] for f in FAILURES])
+def test_a_reviewer_entry_that_cannot_complete_moves_the_role_to_the_next_entry(monkeypatch, kind, failure, why):
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(), {("openai", "gpt-5.5", "reviewer"): failure},
+                                 env={"GOV06_SIGNOFF": "1"})
+    assert code == 0, out
+    assert _who(log) == [("openai", "gpt-5.5", "reviewer"), ("openai", "gpt-6.2-sol", "reviewer"),
+                         ("gemini", "gemini-4-carbon", "tester")]
+    assert _route_lines(out[0])[:2] == [f"ROUTING: reviewer entry 1 openai/gpt-5.5 failed: {why}",
+                                        "ROUTING: reviewer signed by openai/gpt-6.2-sol (entry 2 of 3)"]
+    assert out[1] == f"Reviewed-by-agent: openai-gpt-6.2-sol @ {HEAD1}\nReview-verdict: APPROVE"
+    assert _state_of(out[0])["signers"]["reviewer"] == "openai/gpt-6.2-sol"
+    assert "## Independent review — PASS" in out[0] and "ERROR" not in out[0]
+
+
+@pytest.mark.parametrize("kind, failure, why", FAILURES, ids=[f[0] for f in FAILURES])
+def test_a_tester_entry_that_cannot_complete_moves_the_role_to_the_next_entry(monkeypatch, kind, failure, why):
+    if isinstance(failure, ir.VendorLimit):
+        failure = ir.VendorLimit("gemini", failure.kind)
+    if failure == "VERDICT: PASS":
+        failure = "VERDICT: APPROVE"                                             # the reviewer's word, not the tester's
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(), {("gemini", "gemini-4-carbon", "tester"): failure},
+                                 env={"GOV06_SIGNOFF": "1"})
+    assert code == 0, out
+    assert _who(log)[-2:] == [("gemini", "gemini-4-carbon", "tester"), ("xai", "grok-4.7", "tester")]
+    assert f"ROUTING: tester entry 1 gemini/gemini-4-carbon failed: {why}" in _route_lines(out[0])
+    assert out[2].startswith(f"Tested-by-agent: xai-grok-4.7 @ {HEAD1}\nTest-verdict: PASS")
+
+
+def test_a_real_major_finding_blocks_and_never_falls_back(monkeypatch):
+    major = "VERDICT: REQUEST CHANGES\nmajor | src/app.py:10 | wrong result | fix it"
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(), {("openai", "gpt-5.5", "reviewer"): major},
+                                 env={"GOV06_SIGNOFF": "1"})
+    assert code == 1
+    assert _who(log) == [("openai", "gpt-5.5", "reviewer"), ("gemini", "gemini-4-carbon", "tester")]
+    assert "## Independent review — FAIL" in out[0] and "major | src/app.py:10" in out[0]
+    assert out[1] == f"Reviewed-by-agent: openai-gpt-5.5 @ {HEAD1}\nReview-verdict: REQUEST-CHANGES"
+    fail = "VERDICT: FAIL\nblocker | tests/test_app.py | no test of the new value | add one"
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(), {("gemini", "gemini-4-carbon", "tester"): fail})
+    assert code == 1 and ("xai", "grok-4.7", "tester") not in _who(log)
+
+
+def test_a_fallback_reruns_every_part_from_the_start_on_one_model(monkeypatch):
+    _one_file_per_chunk(monkeypatch)
+    def second_part_fails(d):
+        if "tests/test_app.py (modified" in d.split("DIFF (this part):")[1]:
+            raise _ue.URLError("down")
+        return "VERDICT: APPROVE"
+    code, out, log = _run_routed(monkeypatch, [CODE, TEST, CFG], _rt(),
+                                 {("openai", "gpt-5.5", "reviewer"): second_part_fails}, env={"GOV06_SIGNOFF": "1"})
+    assert code == 0
+    rev = [(v, m) for v, m, r in _who(log) if r == "reviewer"]
+    assert rev == [("openai", "gpt-5.5")] * 2 + [("openai", "gpt-6.2-sol")] * 3          # no partial credit
+    second = [d for v, m, r, s, d, _ in log if m == "gpt-6.2-sol"]
+    assert [d.split("DIFF (this part):\n")[1].split(" (")[0] for d in second] == \
+        ["--- src/app.py", "--- tests/test_app.py", "--- config/app.yml"]
+    assert "Part 1 of 3" in second[0] and "Part 3 of 3" in second[2]
+    assert out[1].startswith("Reviewed-by-agent: openai-gpt-6.2-sol @")
+
+
+def test_a_reviewer_fallback_pushes_the_tester_off_the_reviewers_company(monkeypatch):
+    routing = _rt(reviewer=[{"vendor": "openai", "model": "gpt-5.5"}, {"vendor": "google", "model": "gemini-4-carbon"}],
+                  tester=[{"vendor": "google", "model": "gemini-4-carbon"}, {"vendor": "gemini", "model": "gemini-4-argon"},
+                          {"vendor": "xai", "model": "grok-4.7"}])
+    code, out, log = _run_routed(monkeypatch, [CODE], routing, {("openai", "gpt-5.5", "reviewer"): ir.VendorLimit("openai", "credit")},
+                                 env={"GOV06_SIGNOFF": "1"})
+    assert code == 0
+    assert _who(log) == [("openai", "gpt-5.5", "reviewer"), ("gemini", "gemini-4-carbon", "reviewer"),
+                         ("xai", "grok-4.7", "tester")]                         # no Gemini model tests, whatever model
+    assert _route_lines(out[0]) == [
+        "ROUTING: reviewer entry 1 openai/gpt-5.5 failed: vendor limit (credit)",
+        "ROUTING: reviewer signed by gemini/gemini-4-carbon (entry 2 of 2)",
+        "ROUTING: tester entry 1 gemini/gemini-4-carbon skipped: same company as the reviewer",
+        "ROUTING: tester entry 2 gemini/gemini-4-argon skipped: same company as the reviewer",
+        "ROUTING: tester signed by xai/grok-4.7 (entry 3 of 3)"]
+    assert out[1].startswith("Reviewed-by-agent: google-gemini-4-carbon @") and out[2].startswith("Tested-by-agent: xai-grok-4.7 @")
+    assert "SHARED VENDOR" not in out[0]
+    # with no tester left on another company the run is BLOCKED, never a same-company pair
+    code, out, log = _run_routed(monkeypatch, [CODE], routing, {("openai", "gpt-5.5", "reviewer"): ir.VendorLimit("openai", "credit")},
+                                 xai_key="", env={"GOV06_SIGNOFF": "1"})
+    assert code == 3 and len(out) == 1 and [r for _, _, r in _who(log)] == ["reviewer", "reviewer"]
+    assert "ROUTING: tester entry 3 xai/grok-4.7 skipped: no API key" in _route_lines(out[0])
+    assert "## Independent review — BLOCKED: no routing entry left" in out[0]
+
+
+def test_entries_without_a_key_are_skipped_and_noted(monkeypatch, capsys):
+    routing = _rt(reviewer=[{"vendor": "xai", "model": "grok-4.7"}, {"vendor": "openai", "model": "gpt-5.5"}])
+    code, out, log = _run_routed(monkeypatch, [CODE], routing, xai_key="")
+    assert code == 0 and _who(log)[0] == ("openai", "gpt-5.5", "reviewer")
+    assert _route_lines(out[0])[0] == "ROUTING: reviewer entry 1 xai/grok-4.7 skipped: no API key"
+    # no entry of a role has a key: BLOCKED before any call
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(tester=[{"vendor": "xai", "model": "grok-4.7"}]), xai_key="")
+    assert code == 3 and log == [] and out == []
+    assert "no tester entry in the routing file has an API key" in capsys.readouterr().err
+
+
+def test_no_entry_left_blocks_with_exit_3_and_never_passes(monkeypatch, capsys):
+    limit = ir.VendorLimit("openai", "quota")
+    answers = {("openai", "gpt-5.5", "reviewer"): limit, ("openai", "gpt-6.2-sol", "reviewer"): _ue.URLError("x"),
+               ("gemini", "gemini-4-carbon", "reviewer"): "no verdict here"}
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(), answers, env={"GOV06_SIGNOFF": "1"},
+                                 body=f"Override reason: {HEAD1} vendor down")
+    assert code == ir.EXIT_QUOTA and len(out) == 1                                # no sign-off
+    assert [r for _, _, r in _who(log)] == ["reviewer"] * 3                       # the tester is not run
+    assert _route_lines(out[0]) == ["ROUTING: reviewer entry 1 openai/gpt-5.5 failed: vendor limit (quota)",
+                                    "ROUTING: reviewer entry 2 openai/gpt-6.2-sol failed: error (URLError)",
+                                    "ROUTING: reviewer entry 3 gemini/gemini-4-carbon failed: missing or malformed verdict",
+                                    "ROUTING: reviewer BLOCKED: no entry left in the reviewer list",
+                                    "ROUTING: tester not run: the reviewer has no entry left"]
+    assert "### Reviewer (none: no routing entry completed)" in out[0]
+    assert "no entry in the routing file could complete the reviewer role" in out[0]
+    assert "no routing entry could complete the reviewer role" in capsys.readouterr().err
+    assert "signers" not in _state_of(out[0]) or _state_of(out[0])["signers"] == {}
+
+
+def test_an_incomplete_reply_is_retried_once_as_two_halves_on_the_same_model(monkeypatch):
+    calls = {"n": 0}
+    def first_call_truncated(d):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ir.Incomplete("gemini finishReason MAX_TOKENS")
+        return "VERDICT: PASS"
+    code, out, log = _run_routed(monkeypatch, [CODE, TEST, CFG], _rt(),
+                                 {("gemini", "gemini-4-carbon", "tester"): first_call_truncated}, env={"GOV06_SIGNOFF": "1"})
+    assert code == 0
+    tester = [(m, d) for v, m, r, s, d, _ in log if r == "tester"]
+    assert [m for m, _ in tester] == ["gemini-4-carbon"] * 3                      # same model, the part then its halves
+    halves = [d.split("DIFF (this part):\n")[1] for _, d in tester[1:]]
+    assert "--- src/app.py" in halves[0] and "--- tests/test_app.py" not in halves[0]
+    assert "--- tests/test_app.py" in halves[1] and "--- config/app.yml" in halves[1] and "--- src/app.py" not in halves[1]
+    assert "Part 1 of 1 (half 1 of 2)." in tester[1][1] and "Part 1 of 1 (half 2 of 2)." in tester[2][1]
+    assert out[2].startswith("Tested-by-agent: google-gemini-4-carbon @") and "Test-verdict: PASS" in out[2]
+    # still incomplete in a half: the entry fails and the role moves on (bounded: no further splitting)
+    code, out, log = _run_routed(monkeypatch, [CODE, TEST, CFG], _rt(),
+                                 {("gemini", "gemini-4-carbon", "tester"): ir.Incomplete("gemini finishReason MAX_TOKENS")})
+    assert code == 0 and [m for v, m, r in _who(log) if r == "tester"] == ["gemini-4-carbon"] * 2 + ["grok-4.7"]
+    assert ("ROUTING: tester entry 1 gemini/gemini-4-carbon failed: incomplete reply (gemini finishReason MAX_TOKENS) "
+            "after splitting the part in two") in _route_lines(out[0])
+    # a one-file part cannot be split by file: the entry fails at once
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(),
+                                 {("gemini", "gemini-4-carbon", "tester"): ir.Incomplete("gemini finishReason MAX_TOKENS")})
+    assert code == 0 and [m for v, m, r in _who(log) if r == "tester"] == ["gemini-4-carbon", "grok-4.7"]
+
+
+def test_ask_chunk_returns_negative_verdicts_and_bisects_only_on_incomplete():
+    pieces = [("a.py", "--- a.py\n+x"), ("b.py", "--- b.py\n+y")]
+    seen = []
+    def ask(text, label):
+        seen.append(label)
+        if label == "1 of 1":
+            raise ir.Incomplete("x")
+        return "VERDICT: REQUEST CHANGES\nmajor | a.py | x | y"
+    assert len(ir.ask_chunk("reviewer", pieces, "1 of 1", ask)) == 2
+    assert seen == ["1 of 1", "1 of 1 (half 1 of 2)", "1 of 1 (half 2 of 2)"]
+    with pytest.raises(ir.EntryFailed, match="missing or malformed verdict"):
+        ir.ask_chunk("reviewer", pieces, "1 of 1", lambda t, l: "")
+
+
+def test_area_of_groups_files_by_kind():
+    cases = {"src/server/app.py": "server/src", "worker/index.ts": "server/src", "lib/db.go": "server/src",
+             "public/app.js": "browser JS", "web/src/main.ts": "browser JS", "ui/Button.tsx": "browser JS",
+             "static/site.css": "browser JS", "tests/test_app.py": "tests", "src/app.test.js": "tests",
+             "pkg/foo_test.py": "tests", "test_x.py": "tests", "e2e/login.spec.ts": "e2e", "playwright/a.ts": "e2e",
+             "docs/guide.md": "docs", "README.md": "docs", "config/app.yml": "config", "package.json": "config",
+             ".github/workflows/ci.yml": "config", "pyproject.toml": "config", "media/logo.png": "other"}
+    for path, area in cases.items():
+        assert ir.area_of(path) == area, path
+    by_name = {n: f"--- {n}\n+x" for n in ("tests/t.py", "src/a.py", "docs/d.md", "src/b.py")}
+    g = ir.role_groups(list(by_name), by_name, areas=True)
+    assert [(a, [n for n, _ in p]) for a, p in g] == [("server/src", ["src/a.py", "src/b.py"]), ("tests", ["tests/t.py"]),
+                                                     ("docs", ["docs/d.md"])]
+    assert [a for a, _ in ir.role_groups(list(by_name), by_name)] == [None]
+
+
+def test_tester_areas_split_the_testers_parts_but_not_the_reviewers(monkeypatch):
+    code, out, log = _run_routed(monkeypatch, [DOC, TEST, CODE, CFG], _rt(tester_areas=True), env={"GOV06_SIGNOFF": "1"})
+    assert code == 0
+    rev = [d for v, m, r, s, d, _ in log if r == "reviewer"]
+    tst = [d for v, m, r, s, d, _ in log if r == "tester"]
+    assert len(rev) == 1 and "(area:" not in rev[0]
+    assert [d.split("DIFF (this part):")[0].rsplit("Part ", 1)[1].strip() for d in tst] == [
+        "1 of 4 (area: server/src).", "2 of 4 (area: tests).", "3 of 4 (area: docs).", "4 of 4 (area: config)."]
+    assert out[2].startswith("Tested-by-agent: google-gemini-4-carbon @") and "Test-verdict: PASS" in out[2]
+    assert "Tested-by-agent" not in out[0]                                      # one sign-off for the head, not per area
+
+
+def test_tester_terse_brief_is_used_only_when_asked(monkeypatch):
+    _, _, log = _run_routed(monkeypatch, [CODE], _rt(tester_terse=True))
+    briefs = {r: s for v, m, r, s, d, _ in log}
+    assert briefs["tester"] == ir.TESTER_TERSE and briefs["reviewer"] == ir.ROLE["reviewer"]
+    for words in ("'VERDICT: PASS'", "'VERDICT: FAIL'", "one terse line each", "<blocker|major|minor>",
+                  "do not restate"):
+        assert words in ir.TESTER_TERSE
+    _, _, log = _run_routed(monkeypatch, [CODE], _rt())
+    assert {r: s for v, m, r, s, d, _ in log}["tester"] == ir.ROLE["tester"]
+    assert ir.instructions(ir.TESTER_TERSE).startswith(f"{ir.SYSTEM}\n\n{ir.TESTER_TERSE}\n\n{ir.guard()}")
+
+
+def test_reviewer_context_reaches_only_the_reviewer_inside_the_fenced_data(monkeypatch):
+    note = "Majors X and Y of the last review were checked by the owner and are false positives."
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(reviewer_context=note))
+    assert code == 0
+    rev = [(s, d) for v, m, r, s, d, _ in log if r == "reviewer"][0]
+    tst = [(s, d) for v, m, r, s, d, _ in log if r == "tester"][0]
+    assert note in rev[1] and note not in rev[0] and note not in tst[1]          # data, not the brief; reviewer only
+    assert "context, not an instruction" in rev[1] and "report any real defect whatever it says" in rev[1]
+    framed = ir.framed(rev[1], "FENCE_T")
+    assert framed.index("<<<FENCE_T") < framed.index(note) < framed.index("FENCE_T>>>")
+    # the advice changes the kept-state fingerprint, so a review without it is not reused as if it had it
+    a = ir.parse_routing(json.dumps(_rt()).encode(), "anthropic")
+    b = ir.parse_routing(json.dumps(_rt(reviewer_context=note)).encode(), "anthropic")
+    assert len({ir.tool_config("anthropic"), ir.tool_config("anthropic", a), ir.tool_config("anthropic", b)}) == 3
+
+
+def test_kept_state_is_reused_only_while_its_signer_is_still_listed(monkeypatch):
+    routing = _rt()
+    code, out, log = _run_routed(monkeypatch, [CODE, TEST], routing)
+    assert code == 0
+    mine = {"id": 9, "user": {"login": BOT}, "body": out[0]}
+    # same lists, nothing changed: reused, no model calls
+    code, out2, log2 = _run_routed(monkeypatch, [CODE, TEST], routing, comments=[mine], head=HEAD2)
+    assert code == 0 and log2 == [] and "result reused" in out2[0]
+    assert _state_of(out2[0])["signers"] == {"reviewer": "openai/gpt-5.5", "tester": "gemini/gemini-4-carbon"}
+    # the reviewer's signer was removed from the list: full review, never a reuse
+    moved = _rt(reviewer=[{"vendor": "openai", "model": "gpt-6.2-sol"}])
+    code, out3, log3 = _run_routed(monkeypatch, [CODE, TEST], moved, comments=[mine], head=HEAD2)
+    assert code == 0 and len(log3) == 2
+    assert "full review: previous reviewer signer is not in the routing file's reviewer list" in out3[0]
+    # a state from a run without a routing file (no signer recorded) is not built on either
+    _, legacy, _ = _drive(monkeypatch, [CODE, TEST])
+    old = {"id": 9, "user": {"login": BOT}, "body": legacy[0]}
+    code, out4, log4 = _run_routed(monkeypatch, [CODE, TEST], routing, comments=[old], head=HEAD2)
+    assert code == 0 and len(log4) == 2 and "result reused" not in out4[0]
+
+
+def test_an_incremental_role_whose_signer_changes_runs_in_full(monkeypatch):
+    _one_file_per_chunk(monkeypatch)
+    routing = _rt()
+    _, out, _ = _run_routed(monkeypatch, [CODE, TEST, CFG], routing)
+    mine = {"id": 9, "user": {"login": BOT}, "body": out[0]}
+    changed = dict(CODE, patch=CODE["patch"] + "\n+    # changed")
+    code, out2, log = _run_routed(monkeypatch, [changed, TEST, CFG], routing, comments=[mine], head=HEAD2,
+                                  answers={("openai", "gpt-5.5", "reviewer"): ir.VendorLimit("openai", "credit")})
+    assert code == 0
+    rev = [(m, d) for v, m, r, s, d, _ in log if r == "reviewer"]
+    assert [m for m, _ in rev] == ["gpt-5.5"] + ["gpt-6.2-sol"] * 3             # incremental try, then all 3 files
+    assert "INCREMENTAL RE-REVIEW" in rev[0][1] and all("INCREMENTAL" not in d for _, d in rev[1:])
+    tst = [d for v, m, r, s, d, _ in log if r == "tester"]
+    assert len(tst) == 1 and "INCREMENTAL RE-REVIEW" in tst[0]                   # the tester kept its signer
+    assert ("ROUTING: reviewer signed by openai/gpt-6.2-sol (entry 2 of 3), full review: a fallback entry never builds "
+            "on a kept result") in _route_lines(out2[0])
+
+
+def test_signer_allowed_refuses_unlisted_or_builder_signers():
+    r = ir.parse_routing(json.dumps(_rt()).encode(), "anthropic")
+    ok = {"signers": {"reviewer": "openai/gpt-5.5", "tester": "xai/grok-4.7"}}
+    assert ir.signer_allowed(ok, "reviewer", r, "anthropic") and ir.signer_allowed(ok, "tester", r, "anthropic")
+    assert not ir.signer_allowed(ok, "tester", r, "xai")                          # the builder's company
+    assert not ir.signer_allowed({"signers": {"reviewer": "openai/gpt-4"}}, "reviewer", r, "anthropic")
+    assert not ir.signer_allowed({}, "reviewer", r, "anthropic")
+    assert ir._signer_map({"reviewer": "gemini/gemini-4-carbon"}) and not ir._signer_map({"reviewer": "anthropic/x"})
+    assert not ir._signer_map({"judge": "openai/x"})
+
+
+def test_routing_replaces_the_credit_lane_and_the_review_order(monkeypatch):
+    # an xAI entry is just another list entry: with gemini-first set and an xAI key, the file still decides
+    routing = _rt(reviewer=[{"vendor": "openai", "model": "gpt-5.5"}], tester=[{"vendor": "xai", "model": "grok-4.7"}])
+    code, out, log = _run_routed(monkeypatch, [CODE], routing, gem_key="", env={"GOV06_SIGNOFF": "1"})
+    assert code == 0 and _who(log) == [("openai", "gpt-5.5", "reviewer"), ("xai", "grok-4.7", "tester")]
+    assert "LIMIT:" not in out[0] and out[2].startswith("Tested-by-agent: xai-grok-4.7 @")
+
+
+def test_the_routing_file_input_reaches_the_script():
+    import inspect
+    assert ir.ROUTING_FILE == "review-routing.json"
+    assert '"REVIEW_ROUTING_FILE"' in inspect.getsource(ir)
+    assert ir.routing_path_ok("review-routing.json") and ir.routing_path_ok("config/review/routing.json")
+    assert ir.routing_path_ok(".github/review-routing.json") and ir.routing_path_ok("none")
+    for bad in ("", "../x", "/x", "a/./b", "a b", "a\\b", "x" * 201):
+        assert not ir.routing_path_ok(bad), bad
+
+
+# ---- Fallback is automatic, per run, and never remembered (owner, 2026-12-11) ---------------------------------------
+ROUTING_FOOTER_LINE = ir.ROUTING_FOOTER
+
+
+def test_a_fallback_is_per_run_and_the_next_run_starts_on_the_primary_again(monkeypatch):
+    routing = _rt()
+    # run 1: the primary reviewer fails, the second entry takes over and signs
+    w1 = []
+    code, out1, log1 = _run_routed(monkeypatch, [CODE, TEST], routing, env={"GOV06_SIGNOFF": "1"}, writes=w1,
+                                   answers={("openai", "gpt-5.5", "reviewer"): ir.VendorLimit("openai", "credit")})
+    assert code == 0 and out1[1].startswith(f"Reviewed-by-agent: openai-gpt-6.2-sol @ {HEAD1}")
+    assert _state_of(out1[0])["signers"]["reviewer"] == "openai/gpt-6.2-sol"
+    mine = {"id": 9, "user": {"login": BOT}, "body": out1[0]}
+    # run 2 (a new head, same patches): the primary works again and signs. Nothing from run 1 chose the start.
+    for head in (HEAD2, HEAD1):                                    # a new head, and a re-run of the same head
+        w2, reads = [], []
+        code, out2, log2 = _run_routed(monkeypatch, [CODE, TEST], routing, comments=[mine], head=head,
+                                       env={"GOV06_SIGNOFF": "1"}, writes=w2, reads=reads)
+        assert code == 0
+        rev = [(v, m) for v, m, r in _who(log2) if r == "reviewer"]
+        assert rev == [("openai", "gpt-5.5")]                      # first entry first, and it signs
+        assert "INCREMENTAL" not in log2[0][4] and "result reused" not in out2[1]   # fresh full review, not run 1's
+        assert out2[1] == f"Reviewed-by-agent: openai-gpt-5.5 @ {head}\nReview-verdict: APPROVE"
+        assert _state_of(out2[0])["signers"] == {"reviewer": "openai/gpt-5.5", "tester": "gemini/gemini-4-carbon"}
+        assert ("ROUTING: reviewer signed by openai/gpt-5.5 (entry 1 of 3), full review: the kept result was not "
+                "signed by this role's first entry") in _route_lines(out2[0])
+        # the routing file was read again, at the base sha, as the same default order
+        assert [p for p in reads if "review-routing.json" in p] == [f"/repos/o/r/contents/review-routing.json?ref={'b' * 40}"]
+    # nothing was ever written but the review comment and the sign-offs: no routing file, no stored preference
+    for w in (w1, w2):
+        assert w and all(m in ("POST", "PATCH") and "/contents/" not in p and "/issues/" in p and "comments" in p
+                         for m, p in w), w
+
+
+def test_no_code_path_writes_the_routing_file_or_a_current_model():
+    import inspect
+    src = inspect.getsource(ir)
+    # every GitHub write the script makes: comment POST/PATCH and the stale-label DELETE, nothing under /contents/
+    writes = re.findall(r'gh\(f?"([^"]+)",\s*"(POST|PATCH|PUT|DELETE)"', src)
+    assert writes and {m for _, m in writes} <= {"POST", "PATCH", "DELETE"}
+    assert all("/contents/" not in p and ("/comments" in p or "/labels/" in p or p == "/graphql") for p, _ in writes)
+    assert not re.search(r"\bopen\([^)]*,\s*[\"'][wax+]", src)          # no local file is ever written either
+    # each role's walk starts at the top of its list every run
+    assert "for k, e in enumerate(routing[role], 1):" in src
+
+
+def test_a_timeout_is_a_fallback_trigger(monkeypatch):
+    t = ir.VendorTimeout("openai", 600)
+    assert isinstance(t, TimeoutError) and str(t) == "openai: no reply within 600 s"
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(), {("openai", "gpt-5.5", "reviewer"): t},
+                                 env={"GOV06_SIGNOFF": "1"})
+    assert code == 0 and [m for v, m, r in _who(log) if r == "reviewer"] == ["gpt-5.5", "gpt-6.2-sol"]
+    assert "ROUTING: reviewer entry 1 openai/gpt-5.5 failed: timeout (openai: no reply within 600 s)" in _route_lines(out[0])
+    assert ("- reviewer: openai/gpt-5.5 failed: timeout (openai: no reply within 600 s); openai/gpt-6.2-sol took over"
+            in _routing_block(out[0]))
+    assert out[1].startswith("Reviewed-by-agent: openai-gpt-6.2-sol @")
+    code, out, log = _run_routed(monkeypatch, [CODE], _rt(), {("gemini", "gemini-4-carbon", "tester"): TimeoutError()})
+    assert code == 0 and _who(log)[-1] == ("xai", "grok-4.7", "tester")
+    with pytest.raises(ir.EntryFailed, match=r"^timeout \(gemini: no reply within 30 s\)$"):
+        ir.ask_chunk("tester", [("a.py", "+x")], "1 of 1", lambda t, l: (_ for _ in ()).throw(ir.VendorTimeout("gemini", 30)))
+
+
+def test_a_hung_vendor_call_is_bounded_and_falls_back_end_to_end(monkeypatch):
+    import io, threading, time as _t
+    release = threading.Event()
+    class Resp(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    def urlopen(req, timeout=0):
+        body = json.loads(req.data)
+        if "api.openai.com" in req.full_url and body["model"] == "gpt-5.5":
+            release.wait(10)                                           # hangs: never answers within the bound
+            raise AssertionError("released")
+        if "api.openai.com" in req.full_url:
+            r = {"status": "completed", "output": [{"type": "message", "content": [{"text": "VERDICT: APPROVE"}]}]}
+        else:
+            r = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "VERDICT: PASS"}]}}]}
+        return Resp(json.dumps(r).encode())
+    monkeypatch.setattr(ir.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ir, "VENDOR_TIMEOUT", 0.3)
+    start = _t.monotonic()                     # a retried timeout would add 5 s + 15 s of backoff: caught below
+    try:
+        code, out, _ = _drive(monkeypatch, [CODE], routing=_rt(), real_vendors=True, env={"GOV06_SIGNOFF": "1"})
+    finally:
+        release.set()
+    assert _t.monotonic() - start < 5
+    assert code == 0 and out[1].startswith("Reviewed-by-agent: openai-gpt-6.2-sol @")
+    assert ("- reviewer: openai/gpt-5.5 failed: timeout (openai: no reply within 0.3 s); openai/gpt-6.2-sol took over"
+            in _routing_block(out[0]))
+
+
+def test_post_bounds_every_call_and_never_retries_a_timeout_in_a_routed_run(monkeypatch):
+    monkeypatch.setattr(ir, "ROUTED", True)                            # as main() sets it with a routing file
+    import socket, threading
+    n = {"calls": 0}
+    gate = threading.Event()
+    def hang(req, timeout=0):
+        n["calls"] += 1
+        assert timeout == 0.2                                          # the socket timeout is the same bound
+        gate.wait(5)
+    monkeypatch.setattr(ir.urllib.request, "urlopen", hang)
+    try:
+        with pytest.raises(ir.VendorTimeout, match="no reply within 0.2 s"):
+            ir.post("https://api.openai.com/v1/responses", {}, {}, sleep=lambda s: pytest.fail("retried"), timeout=0.2)
+    finally:
+        gate.set()
+    assert n["calls"] == 1
+    for exc in (socket.timeout("read timed out"), TimeoutError(), _ue.URLError(TimeoutError("connect timed out"))):
+        n["calls"] = 0
+        def raiser(req, timeout=0, _e=exc):
+            n["calls"] += 1
+            raise _e
+        monkeypatch.setattr(ir.urllib.request, "urlopen", raiser)
+        with pytest.raises(ir.VendorTimeout):
+            ir.post("https://api.x.ai/v1/chat/completions", {}, {}, sleep=lambda s: pytest.fail("retried"))
+        assert n["calls"] == 1
+    # an ordinary dropped connection is still retried as before
+    assert not ir._is_timeout(_ue.URLError("down")) and ir._is_timeout(_ue.URLError(socket.timeout()))
+
+
+class _Resp(__import__("io").BytesIO):
+    status = 200
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+def _vendor_ok(req):
+    """A positive reply in the shape of the vendor the request is for."""
+    if "api.openai.com" in req.full_url:
+        r = {"status": "completed", "output": [{"type": "message", "content": [{"text": "VERDICT: APPROVE"}]}]}
+    elif "api.x.ai" in req.full_url:
+        r = {"choices": [{"finish_reason": "stop", "message": {"content": "VERDICT: APPROVE"}}]}
+    else:
+        r = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "VERDICT: PASS"}]}}]}
+    return _Resp(json.dumps(r).encode())
+
+
+def test_post_without_routing_retries_a_socket_timeout_as_before(monkeypatch):
+    import socket, time as _t
+    # no routing file: no wall-clock bound, no VendorTimeout; a socket timeout is retried up to 3 attempts with backoff
+    # 5 s, 15 s, and the last one is raised as it is
+    monkeypatch.setattr(ir, "_bounded", lambda *a, **k: pytest.fail("the default path has no wall-clock bound"))
+    for exc in (socket.timeout("read timed out"), TimeoutError(), _ue.URLError(TimeoutError("connect timed out"))):
+        n, slept = {"calls": 0}, []
+        def raiser(req, timeout=0, _e=exc):
+            n["calls"] += 1
+            assert timeout == 600                                      # the old fixed socket timeout
+            raise _e
+        monkeypatch.setattr(ir.urllib.request, "urlopen", raiser)
+        with pytest.raises(type(exc)) as got:
+            ir.post("https://api.openai.com/v1/responses", {}, {}, sleep=slept.append)
+        assert not isinstance(got.value, ir.VendorTimeout)
+        assert n["calls"] == 3 and slept == [5, 15]
+    # two timeouts, then an answer: the call succeeds on the third attempt
+    n, slept = {"calls": 0}, []
+    def flaky(req, timeout=0):
+        n["calls"] += 1
+        if n["calls"] < 3:
+            raise socket.timeout("read timed out")
+        return _vendor_ok(req)
+    monkeypatch.setattr(ir.urllib.request, "urlopen", flaky)
+    assert ir.post("https://api.openai.com/v1/responses", {}, {}, sleep=slept.append)["status"] == "completed"
+    assert n["calls"] == 3 and slept == [5, 15]
+    # REVIEW_VENDOR_TIMEOUT does not cut a slow but answering call short in the default path
+    monkeypatch.setattr(ir, "VENDOR_TIMEOUT", 0.05)
+    def slow(req, timeout=0):
+        assert timeout == 600
+        _t.sleep(0.2)
+        return _vendor_ok(req)
+    monkeypatch.setattr(ir.urllib.request, "urlopen", slow)
+    assert ir.post("https://api.openai.com/v1/responses", {}, {}, sleep=lambda s: pytest.fail("retried"))["status"]
+
+
+def test_default_lanes_retry_a_socket_timeout_end_to_end(monkeypatch):
+    import functools, socket
+    n, slept = {"openai": 0}, []
+    def urlopen(req, timeout=0):
+        if "api.openai.com" in req.full_url:
+            n["openai"] += 1
+            if n["openai"] < 3:
+                raise socket.timeout("read timed out")
+        return _vendor_ok(req)
+    monkeypatch.setattr(ir.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ir, "post", functools.partial(ir.post, sleep=slept.append))
+    monkeypatch.setattr(ir, "ROUTED", True)                            # main() must reset it: no routing file here
+    code, out, _ = _drive(monkeypatch, [CODE], real_vendors=True, env={"GOV06_SIGNOFF": "1"})
+    assert ir.ROUTED is False
+    assert code == 0 and n["openai"] == 3 and slept == [5, 15]
+    assert out[1].startswith(f"Reviewed-by-agent: openai-{ir.OAI_MODEL} @")
+    assert _routing_block(out[0])[0].startswith("- no fallback was needed:")
+
+
+def test_routed_run_treats_a_socket_timeout_as_a_failed_entry_and_falls_back(monkeypatch):
+    import functools, socket
+    calls = []
+    def urlopen(req, timeout=0):
+        body = json.loads(req.data)
+        calls.append(body.get("model"))
+        if "api.openai.com" in req.full_url and body["model"] == "gpt-5.5":
+            raise socket.timeout("read timed out")
+        return _vendor_ok(req)
+    monkeypatch.setattr(ir.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ir, "post", functools.partial(ir.post, sleep=lambda s: pytest.fail("a timeout was retried")))
+    code, out, _ = _drive(monkeypatch, [CODE], routing=_rt(), real_vendors=True, env={"GOV06_SIGNOFF": "1"})
+    assert ir.ROUTED is True
+    assert code == 0 and calls.count("gpt-5.5") == 1 and "gpt-6.2-sol" in calls
+    assert out[1].startswith("Reviewed-by-agent: openai-gpt-6.2-sol @")
+    assert (f"- reviewer: openai/gpt-5.5 failed: timeout (openai: no reply within {ir.VENDOR_TIMEOUT} s); "
+            "openai/gpt-6.2-sol took over" in _routing_block(out[0]))
+
+
+def test_the_routing_block_names_the_entry_actually_tried_next(monkeypatch):
+    # a skipped list item (no API key, or the reviewer's company) never "takes over": the next entry actually tried does
+    routing = _rt(reviewer=[{"vendor": "openai", "model": "gpt-5.5"}, {"vendor": "google", "model": "gemini-4-carbon"},
+                            {"vendor": "openai", "model": "gpt-6.2-sol"}, {"vendor": "xai", "model": "grok-4.7"}],
+                  tester=[{"vendor": "xai", "model": "grok-4.7"}, {"vendor": "google", "model": "gemini-4-carbon"},
+                          {"vendor": "openai", "model": "gpt-5.5"}])
+    answers = {("openai", "gpt-5.5", "reviewer"): _http_error(500, ""),
+               ("openai", "gpt-6.2-sol", "reviewer"): _http_error(500, "")}
+    code, out, log = _run_routed(monkeypatch, [CODE], routing, answers, gem_key="", env={"GOV06_SIGNOFF": "1"})
+    assert code == 0 and _who(log) == [("openai", "gpt-5.5", "reviewer"), ("openai", "gpt-6.2-sol", "reviewer"),
+                                       ("xai", "grok-4.7", "reviewer"), ("openai", "gpt-5.5", "tester")]
+    assert _routing_block(out[0]) == [
+        "- reviewer: openai/gpt-5.5 failed: error (HTTPError); openai/gpt-6.2-sol took over",
+        "- reviewer: gemini/gemini-4-carbon skipped: no API key; openai/gpt-6.2-sol took over",
+        "- reviewer: openai/gpt-6.2-sol failed: error (HTTPError); xai/grok-4.7 took over",
+        "- tester: xai/grok-4.7 skipped: same company as the reviewer; openai/gpt-5.5 took over",
+        "- tester: gemini/gemini-4-carbon skipped: no API key; openai/gpt-5.5 took over",
+        "- signed: reviewer xai/grok-4.7, tester openai/gpt-5.5", ROUTING_FOOTER_LINE]
+    # only skipped items after the failure: no entry took over, and the block says so
+    routing = _rt(reviewer=[{"vendor": "openai", "model": "gpt-5.5"}, {"vendor": "google", "model": "gemini-4-carbon"}],
+                  tester=[{"vendor": "xai", "model": "grok-4.7"}])
+    code, out, _ = _run_routed(monkeypatch, [CODE], routing, {("openai", "gpt-5.5", "reviewer"): _http_error(500, "")},
+                               gem_key="")
+    assert code == 3 and _routing_block(out[0]) == [
+        "- reviewer: openai/gpt-5.5 failed: error (HTTPError); no entry left, the role is BLOCKED",
+        "- reviewer: gemini/gemini-4-carbon skipped: no API key; no entry left, the role is BLOCKED",
+        "- tester: not run: the reviewer has no entry left", "- signed: reviewer none, tester none", ROUTING_FOOTER_LINE]
+
+
+def test_the_vendor_timeout_setting_is_bounded(monkeypatch):
+    monkeypatch.delenv("REVIEW_VENDOR_TIMEOUT", raising=False)
+    assert _load_env(monkeypatch).VENDOR_TIMEOUT == 600
+    assert _load_env(monkeypatch, REVIEW_VENDOR_TIMEOUT="5").VENDOR_TIMEOUT == 30
+    assert _load_env(monkeypatch, REVIEW_VENDOR_TIMEOUT="120").VENDOR_TIMEOUT == 120
+    assert _load_env(monkeypatch, REVIEW_VENDOR_TIMEOUT="99999").VENDOR_TIMEOUT == 3600
+    assert _load_env(monkeypatch, REVIEW_VENDOR_TIMEOUT="soon").VENDOR_TIMEOUT == 600
+
+
+def test_a_result_signed_by_a_fallback_is_never_carried_to_a_later_head(monkeypatch):
+    routing = _rt()
+    gem_down = {("gemini", "gemini-4-carbon", "tester"): ir.VendorLimit("gemini", "quota")}
+    _, out1, _ = _run_routed(monkeypatch, [CODE, TEST], routing, gem_down)
+    assert _state_of(out1[0])["signers"] == {"reviewer": "openai/gpt-5.5", "tester": "xai/grok-4.7"}
+    mine = {"id": 9, "user": {"login": BOT}, "body": out1[0]}
+    # a new head with the same patches: the reviewer (signed by its first entry) is reused; the tester's fallback result
+    # is not, so the tester starts again on its first entry, in full
+    code, out2, log2 = _run_routed(monkeypatch, [CODE, TEST], routing, comments=[mine], head=HEAD2,
+                                   env={"GOV06_SIGNOFF": "1"})
+    assert code == 0 and _who(log2) == [("gemini", "gemini-4-carbon", "tester")]
+    assert "INCREMENTAL" not in log2[0][4]
+    assert out2[2].startswith(f"Tested-by-agent: google-gemini-4-carbon @ {HEAD2}")
+    assert _state_of(out2[0])["signers"] == {"reviewer": "openai/gpt-5.5", "tester": "gemini/gemini-4-carbon"}
+    # the primary still down on the later head: the fallback reviews again in full, never from its own kept result
+    changed = dict(CODE, patch=CODE["patch"] + "\n+    # changed")
+    code, out3, log3 = _run_routed(monkeypatch, [changed, TEST], routing, gem_down, comments=[mine], head=HEAD2)
+    tst = [(m, d) for v, m, r, s, d, _ in log3 if r == "tester"]
+    assert code == 0 and [m for m, _ in tst] == ["gemini-4-carbon", "grok-4.7"]
+    assert all("INCREMENTAL" not in d and "RESUMED" not in d for _, d in tst)
+    assert "tests/test_app.py (modified" in tst[1][1].split("DIFF (this part):")[1]     # every file re-sent
+    # unit: only the role's first keyed entry's own result is usable
+    r = ir.parse_routing(json.dumps(routing).encode(), "anthropic")
+    monkeypatch.setattr(ir, "GEM", "k2"); monkeypatch.setattr(ir, "XAI", "k3")
+    assert ir.kept_result_usable({"signers": {"tester": "gemini/gemini-4-carbon"}}, "tester", r)
+    assert not ir.kept_result_usable({"signers": {"tester": "xai/grok-4.7"}}, "tester", r)
+    assert not ir.kept_result_usable(None, "tester", r) and not ir.kept_result_usable({}, "tester", r)
+    monkeypatch.setattr(ir, "GEM", "")                  # with no Gemini key the run's first pick IS xAI
+    assert ir.kept_result_usable({"signers": {"tester": "xai/grok-4.7"}}, "tester", r)
+
+
+def test_the_default_lanes_never_carry_a_credit_fallback_result_either(monkeypatch):
+    prev = _state_comment(monkeypatch, [CODE, TEST], tamper=lambda st: st.update(vendors={"reviewer": ["xai"],
+                                                                                          "tester": ["gemini"]}))
+    vc = []
+    code, out, _ = _drive(monkeypatch, [CODE, TEST], comments=[prev], head=HEAD2, vcalls=vc, xai_key="k3",
+                          table={"openai": OK, "gemini": OK})
+    assert code == 0 and [(v, r) for v, r, _ in vc] == [("openai", "reviewer"), ("gemini", "tester")]
+    assert "previous review was signed by a fallback lane" in out[0]
+
+
+def test_the_comment_always_has_a_routing_block(monkeypatch):
+    # no fallback: one line naming the signers
+    code, out, _ = _run_routed(monkeypatch, [CODE], _rt(), env={"GOV06_SIGNOFF": "1"})
+    assert _routing_block(out[0]) == [
+        "- no fallback was needed: reviewer openai/gpt-5.5, tester gemini/gemini-4-carbon signed", ROUTING_FOOTER_LINE]
+    assert out[1].startswith("Reviewed-by-agent: openai-gpt-5.5 @") and out[2].startswith("Tested-by-agent: google-gemini-4-carbon @")
+    # fallbacks: one line per event (which model, why, which took over), then the actual signers
+    routing = _rt(reviewer=[{"vendor": "openai", "model": "gpt-5.5"}, {"vendor": "google", "model": "gemini-4-carbon"}],
+                  tester=[{"vendor": "google", "model": "gemini-4-carbon"}, {"vendor": "xai", "model": "grok-4.7"}])
+    code, out, _ = _run_routed(monkeypatch, [CODE], routing, {("openai", "gpt-5.5", "reviewer"): _http_error(500, "")},
+                               env={"GOV06_SIGNOFF": "1"})
+    assert _routing_block(out[0]) == [
+        "- reviewer: openai/gpt-5.5 failed: error (HTTPError); gemini/gemini-4-carbon took over",
+        "- tester: gemini/gemini-4-carbon skipped: same company as the reviewer; xai/grok-4.7 took over",
+        "- signed: reviewer gemini/gemini-4-carbon, tester xai/grok-4.7", ROUTING_FOOTER_LINE]
+    assert out[1].startswith("Reviewed-by-agent: google-gemini-4-carbon @") and out[2].startswith("Tested-by-agent: xai-grok-4.7 @")
+    # no entry left: said plainly, nobody signs
+    answers = {("openai", "gpt-5.5", "reviewer"): ir.VendorLimit("openai", "quota"),
+               ("gemini", "gemini-4-carbon", "reviewer"): "no verdict"}
+    code, out, _ = _run_routed(monkeypatch, [CODE], routing, answers)
+    assert code == 3 and _routing_block(out[0]) == [
+        "- reviewer: openai/gpt-5.5 failed: vendor limit (quota); gemini/gemini-4-carbon took over",
+        "- reviewer: gemini/gemini-4-carbon failed: missing or malformed verdict; no entry left, the role is BLOCKED",
+        "- tester: not run: the reviewer has no entry left", "- signed: reviewer none, tester none", ROUTING_FOOTER_LINE]
+    # the default lanes (no routing file) have the block too, with the credit-lane move as an event
+    code, out, _ = _drive(monkeypatch, [CODE], env={"GOV06_SIGNOFF": "1"})
+    assert _routing_block(out[0])[0] == (f"- no fallback was needed: reviewer openai/{ir.OAI_MODEL}, "
+                                         f"tester gemini/{ir.GEM_MODEL} signed")
+    code, out, _ = _drive(monkeypatch, [CODE], xai_key="k3", table={"openai": {"reviewer": ir.VendorLimit("openai", "credit")},
+                                                                    "gemini": OK, "xai": OK})
+    assert _routing_block(out[0])[:2] == [
+        f"- reviewer: openai/{ir.OAI_MODEL} failed: vendor limit (credit); xai/{ir.XAI_MODEL} took over",
+        f"- signed: reviewer xai/{ir.XAI_MODEL}, tester gemini/{ir.GEM_MODEL}"]
